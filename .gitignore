@@ -18,6 +18,8 @@ node_modules/
 /integrations/herdr-workspace/.backups/
 /integrations/herdr-branding/badges.json
 
+/plans/neura-x-post/
+
 # local generated state and temporary checkouts
 .omo/
 .worktrees/
