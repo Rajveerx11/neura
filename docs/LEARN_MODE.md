@@ -55,9 +55,10 @@ plus a diagram when the idea has structure or steps. Probe and check cards can s
 compact. Progressive hints are available. Teaching cards can stay open-ended;
 check, practice and review cards must be automatically graded.
 
-Each card prints in chat as plain text: goal, bullets, the diagram's nodes and
-edges, worked example, question and options. Neither the terminal nor T3 draws the
-diagram itself. Open the `file://` board link for the visual version. Browser
+T3 Code gives each lesson section a heading and formats diagram steps as a list.
+The terminal shows the same lesson in text.
+Paste the `file://` board URL into your browser for the visual diagram. Run
+`/learn board` to show the current URL again. Browser
 controls copy revision-bound commands. Submit them in the terminal. There is **no automatic browser synchronization**.
 A command from an old lesson revision is rejected. Worked answers are visible
 in board source, so boards support self-study rather than examination security.
@@ -68,6 +69,7 @@ in board source, so boards support self-study rather than examination security.
 | --- | --- |
 | `/learn status` | Current phase, wait condition, scoped evidence and board path |
 | `/learn path` | Bounded topological curriculum list and board path |
+| `/learn board` | URL for the current visual board |
 | `/learn accept-plan` | Accept the proposed prerequisite DAG and begin teaching |
 | `/learn next` | Continue after evaluated feedback. Failed checks require remediation |
 | `/learn answer <text or SQL>` | Submit the learner's actual answer |

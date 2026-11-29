@@ -40,9 +40,10 @@ export function acceptPlan(state: State): void {
   if (state.phase !== "plan" || !state.proposedPath || state.path) throw new Error("No proposed path awaits acceptance.");
   state.path = state.proposedPath; state.proposedPath = undefined; state.completed = [];
   state.conceptId = learnPathLayers(state.path)[0][0]; state.phase = "teach"; state.readyForLesson = true;
-  state.lesson = undefined; state.board = undefined; state.nextStep = `Teach ${state.conceptId}.`;
+  const title = state.path.concepts.find(concept => concept.id === state.conceptId)!.title;
+  state.lesson = undefined; state.board = undefined; state.nextStep = `Starting lesson: ${title}`;
 }
-export function advanceLearn(state: State): void {
+export function advanceLearn(state: State): boolean {
   if (state.wait === "awaiting-answer") throw new Error("Answer the current question before /learn next.");
   if (state.readyForLesson || !state.lesson) throw new Error("The tutor must publish the next card first; accept a proposed plan with /learn accept-plan.");
   const attempt = currentAttempts(state).at(-1);
@@ -63,8 +64,10 @@ export function advanceLearn(state: State): void {
   }
   state.readyForLesson = true; state.hint = 0; state.revealed = false; state.assisted = false;
   state.lesson = undefined; state.board = undefined;
-  const remediation = state.phase === "teach" && phase !== "probe" && !earned ? " (remediation required)" : "";
-  state.nextStep = state.path && !state.conceptId ? "Path complete. Review your practice; this is not proof of mastery." : `${state.phase}: ${state.conceptId ?? "propose a goal-relevant path"}${remediation}.`;
+  const remediation = state.phase === "teach" && phase !== "probe" && !earned;
+  const title = state.path?.concepts.find(concept => concept.id === state.conceptId)?.title;
+  state.nextStep = state.path && !state.conceptId ? "Path complete. Review your practice; this is not proof of mastery." : `${state.phase}: ${title ?? "propose a goal-relevant path"}${remediation ? " (remediation required)" : ""}.`;
+  return remediation;
 }
 export const normalize = (value: string): string => value.normalize("NFKC").replace(/\s+/g, " ").trim();
 

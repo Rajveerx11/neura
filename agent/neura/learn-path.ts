@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { learnMarkdownText } from "./learn-markdown.ts";
 
 export type LearnPath = {
   goal: string;
@@ -54,18 +55,21 @@ export function learnPrerequisites(path: LearnPath, conceptId: string): string[]
   for (const id of learnPathLayers(path).flat().reverse()) if (path.edges.some(edge => edge.from === id && (edge.to === conceptId || required.has(edge.to)))) required.add(id);
   return [...required];
 }
-export function renderLearnPathText(path: LearnPath, current?: string, completed: string[] = [], columns = 80): string {
-  const width = Math.max(12, Math.min(120, Number.isFinite(columns) ? Math.floor(columns) : 80));
+export function renderLearnPathText(path: LearnPath, current?: string, completed: string[] = [], columns = 80, markdown = false): string {
   const clean = (text: string) => text.replace(/[\u0000-\u001f\u007f-\u009f]/g, " ");
-  const output = [`Goal: ${clean(path.goal)}`];
+  const output = markdown ? [`**Goal**`, "", learnMarkdownText(clean(path.goal)), ""] : [`Goal: ${clean(path.goal)}`];
   for (const [layer, ids] of learnPathLayers(path).entries()) {
-    output.push(`Layer ${layer + 1}`);
+    if (!markdown) output.push(`Layer ${layer + 1}`);
     for (const id of ids) {
       let status = completed.includes(id) ? "Done" : "Upcoming";
       if (id === current) status = "Current";
-      output.push(`${status}: ${id} - ${clean(path.concepts.find(node => node.id === id)!.title)}`);
+      else if (!current && !completed.length && layer === 0 && id === ids[0]) status = "Starts here";
+      const title = clean(path.concepts.find(node => node.id === id)!.title);
+      output.push(markdown ? `- **Layer ${layer + 1}** · ${status}: ${learnMarkdownText(title)}` : `${status}: ${title}`);
     }
   }
+  if (markdown) return output.join("\n");
+  const width = Math.max(12, Math.min(120, Number.isFinite(columns) ? Math.floor(columns) : 80));
   const wrapped: string[] = [];
   const graphemes = new Intl.Segmenter('en', { granularity: 'grapheme' });
   for (const line of output) {

@@ -40,7 +40,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'reviewer', args: '[PROVIDER MODEL [URL]|default]', description: 'Show or choose the independent reviewer', options: [['default', 'Follow the builder model']] },
   { name: 'verify', args: '[quick|full|status]', description: 'Manual verification in Work', options: [['quick', 'Detector-only check'], ['full', 'Full verification'], ['status', 'Check the last receipt']] },
   { name: 'learn', args: 'COMMAND', description: 'Lesson commands (Learn mode)', needsArg: true, options: [
-    ['status', 'Lesson state'], ['path', 'Learning path'], ['accept-plan', 'Accept the proposed plan'], ['next', 'Next card'],
+    ['status', 'Lesson state'], ['path', 'Learning path'], ['board', 'Show the visual board URL'], ['accept-plan', 'Accept the proposed plan'], ['next', 'Next card'],
     ['answer TEXT', 'Answer the current exercise'], ['hint', 'Get a hint'], ['reveal', 'Reveal the answer'], ['explain', 'Explain again'],
     ['deeper', 'Go deeper'], ['example', 'Show an example'], ['save', 'Save progress'], ['saved', 'List saved progress'],
     ['resume FILE', 'Resume saved progress'], ['reset', 'Reset the lesson']] },
@@ -254,7 +254,7 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
       group('Work and Learn', [
         ['/mode work|learn', 'Choose Work or Learn.'],
         ['/mode yolo', 'After a typed yes: no sandbox, no approvals, network and full account access until /mode work or exit.'],
-        ['/learn', 'Lesson commands: status, path, accept-plan, next, answer <text>, hint, reveal, save, saved, resume <file>, reset, explain, deeper, example.'],
+        ['/learn', 'Lesson commands: status, path, board, accept-plan, next, answer <text>, hint, reveal, save, saved, resume <file>, reset, explain, deeper, example.'],
         ['/verify [quick|full|status]', 'Manual verification in Work. Detector-only is never verified.'],
       ]),
       group('Review workflow', [

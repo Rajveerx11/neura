@@ -219,7 +219,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
   process.on('SIGINT', onInterrupt);
   rl?.on('SIGINT', onInterrupt);
   rl?.once('close', onClose);
-  const learn = createLearnWorkshop(workspace, () => mode === 'learn', warning);
+  const learn = createLearnWorkshop(workspace, () => mode === 'learn', warning, Boolean(bridge));
   let session: Session | undefined;
   let memory: any[] = [];
   let sessionState: TerminalStatus['sessionState'] = 'new';

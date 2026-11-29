@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { learnPathLayers, learnPathRevision, learnPrerequisites, type LearnPath } from "./learn-path.ts";
+import { learnMarkdownText } from "./learn-markdown.ts";
 import { PALETTE } from "./palette.ts";
-import { assertLearnExercise, learnArray, learnShortAnswerMatches, learnText, type LearnExercise } from "./learn-exercises.ts";
+import { assertLearnExercise, learnArray, learnShortAnswerMatches, learnText, type LearnExercise, type LearnExerciseResult } from "./learn-exercises.ts";
 
 export type LearnReference = { sourceId: string; filename: string; unit: "page" | "slide"; number: number; excerpt: string };
 export type LearnDiagram = {
@@ -137,23 +138,56 @@ document.querySelectorAll('[data-command]').forEach(button=>button.addEventListe
 byId('copy-command').addEventListener('click',async()=>{const field=byId('handoff-command');try{await navigator.clipboard.writeText(field.value);byId('handoff-status').textContent='Copied. Paste into Neura.';}catch{field.focus();field.select();byId('handoff-status').textContent='Clipboard unavailable. Command selected; copy it manually.';}});
 })();`;
 
-/** The chat copy of a card: terminals and T3 show plain text, not the HTML board. Never includes hints or answers. */
-export function renderLearnCardText(lesson: LearnLesson, board: string): string {
+export function renderLearnBoardText(board: string, markdown = false): string {
+  const url = pathToFileURL(board).href;
+  return `Visual board (paste this URL into your browser):\n${markdown ? `\n\`${url}\`` : url}`;
+}
+
+/** The chat copy of a card never includes hints or answers. */
+export function renderLearnCardText(lesson: LearnLesson, board: string, markdown = false): string {
   const { exercise, diagram } = lesson;
-  const label = (id: string) => diagram!.nodes.find((node) => node.id === id)!.label;
+  const prose = markdown ? learnMarkdownText : (text: string) => text;
   const numeric = exercise.kind === "choice" && exercise.options.some((option) => /^\d+$/.test(option.trim()));
-  const options = exercise.kind === "choice" ? exercise.options.map((option, index) => `  ${index + 1}. ${option}`) : [];
   let answering = "/learn answer <your answer>";
   if (exercise.kind === "choice") answering = numeric ? "/learn answer <the value>" : "/learn answer <option number>";
-  return [
-    `${lesson.phase ? `[${lesson.phase}] ` : ""}${lesson.title}`, lesson.goal,
-    ...lesson.bullets.map((bullet) => `- ${bullet}`),
-    ...(diagram ? ["", `Diagram: ${diagram.title}`, ...diagram.nodes.map((node) => `  [${node.label}]${node.detail ? ` ${node.detail}` : ""}`), ...diagram.edges.map((edge) => `  ${label(edge.from)} --(${edge.label})--> ${label(edge.to)}`)] : []),
-    ...(lesson.example ? ["", "Worked example:", lesson.example] : []),
-    "", `Question: ${exercise.prompt}`, ...options,
-    "", `Answer: ${answering}. Stuck: /learn hint.`,
-    `Open this local HTML file for the visual board: ${pathToFileURL(board).href}`,
-  ].join("\n");
+  const title = `${lesson.phase ? `[${lesson.phase}] ` : ""}${prose(lesson.title)}`;
+  const lines = [markdown ? `## ${title}\n` : title, renderLearnBoardText(board, markdown), "", prose(lesson.goal)];
+  if (markdown && lesson.bullets.length) lines.push("");
+  lines.push(...lesson.bullets.map(bullet => `- ${prose(bullet)}`));
+  if (diagram) {
+    const label = (id: string) => prose(diagram.nodes.find(node => node.id === id)!.label);
+    lines.push("", markdown ? `### Diagram · ${prose(diagram.title)}\n` : `Diagram: ${diagram.title}`);
+    for (const node of diagram.nodes) {
+      const name = markdown ? `- ${prose(node.label)}` : `  [${node.label}]`;
+      const separator = markdown ? " · " : " ";
+      lines.push(node.detail ? `${name}${separator}${prose(node.detail)}` : name);
+    }
+    for (const edge of diagram.edges) {
+      const from = label(edge.from), to = label(edge.to);
+      lines.push(markdown ? `- ${from} (${prose(edge.label)}) → ${to}` : `  ${from} --(${edge.label})--> ${to}`);
+    }
+  }
+  if (lesson.example) {
+    const example = markdown ? lesson.example.split(/\r?\n/).map(prose).join("  \n") : lesson.example;
+    lines.push("", markdown ? "### Worked example\n" : "Worked example:", example);
+  }
+  lines.push("", markdown ? `### Question\n\n${prose(exercise.prompt)}` : `Question: ${exercise.prompt}`);
+  if (exercise.kind === "choice") {
+    if (markdown) lines.push("");
+    lines.push(...exercise.options.map((option, index) => `  ${index + 1}. ${prose(option)}`));
+  }
+  lines.push("", markdown ? `Answer with \`${answering}\`. Use \`/learn hint\` for help.` : `Answer: ${answering}. Stuck: /learn hint.`);
+  return lines.join("\n");
+}
+
+export function renderLearnFeedback(attempt: LearnExerciseResult & { solutionPreviouslyRevealed: boolean; next: string }, markdown: boolean): string {
+  const { feedback, rows, solutionPreviouslyRevealed, next } = attempt;
+  const data = rows && JSON.stringify(rows, null, 2);
+  return [markdown ? "### Feedback" : "Feedback", markdown ? learnMarkdownText(feedback) : feedback,
+    ...(data ? [markdown ? `\`\`\`json\n${data}\n\`\`\`` : data] : []),
+    ...(solutionPreviouslyRevealed ? ["You revealed the solution before this attempt."] : []),
+    markdown ? next.replace("/learn next", "`/learn next`") : next,
+  ].join("\n\n");
 }
 export type LearnBoardPath = { path: LearnPath; current?: string; completed: string[]; accepted: boolean };
 function renderPath(board: LearnBoardPath): string {
