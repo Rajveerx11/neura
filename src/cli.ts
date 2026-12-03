@@ -12,7 +12,7 @@ import { loginCodex, logoutCodex } from './auth.ts';
 import { createLearnWorkshop } from './learn.ts';
 import { createReadOnlyTools, createWorkspaceTools, projectInstructions, READ_ONLY_TOOLS, WORK_INSTRUCTIONS, assertWorkspaceOutsideNeuraHome } from './work.ts';
 import { contextWindow, createConfiguredModel, isDirectGatewayModel, isGatewayProvider, listCodexModels, listGatewayModels, PROVIDER_KINDS, type ProviderConfig } from './providers.ts';
-import { DEFAULT_TURN_STEPS, runTurn, ToolFeedbackError, WORK_TURN_STEPS, type TurnUsage, type ToolEvent, type TurnLimit, type RunTurnOptions } from './runtime.ts';
+import { DEFAULT_TURN_STEPS, runTurn, ToolFeedbackError, VISUAL_TOOL, WORK_TURN_STEPS, type TurnUsage, type ToolEvent, type TurnLimit, type RunTurnOptions } from './runtime.ts';
 import { verifyWorkspace, workspaceReceiptStatus, type WorkspaceReceipt } from './verification.ts';
 import { loadWorkspaceReceipt, saveWorkspaceReceipt } from './verification-store.ts';
 import { RegressionMemory, LEARNING_INSTRUCTIONS } from './regression-memory.ts';
@@ -25,6 +25,7 @@ import { LESSON_INSTRUCTIONS, lessonTool, recallLessons, type Lesson } from './m
 import { configuredVault, selfLearningStatus, setSelfLearning } from '../agent/neura/learn-vault.ts';
 import { MAX_IMAGE_BYTES, readClipboardImage } from './clipboard-image.ts';
 import { createYoloTools, runOnHost, YOLO_CONFIRMATION, YOLO_INSTRUCTIONS, YOLO_WARNING } from './yolo.ts';
+import { visualTool } from './visual.ts';
 import { createTerminalUI, terminalText, commandMatches, type Mode, type TerminalStatus } from './terminal-ui.ts';
 import { discoverSkills, skillName, skillRoots, skillTurn, SKILL_TOOL, withoutSkillResults, type InstalledSkill } from './skills.ts';
 import { clearDraft, createCommandKeyboard } from './prompt-input.ts';
@@ -447,7 +448,8 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
           }) : undefined;
         const workspaceTools = mode === 'yolo' ? createYoloTools(workspace, () => mode, () => generation)
           : createWorkspaceTools(workspace, () => mode, () => generation, approve, { regressions });
-        const tools = [...workspaceTools, ...(mode === 'learn' ? learn.tools() : [])];
+        const tools = [...workspaceTools, ...(mode === 'learn' ? learn.tools() : reviewTurn && !delegation
+          ? [visualTool(workspace, mode, () => generation === expected, Boolean(bridge))] : [])];
         if (skills.tool) tools.push(skills.tool);
         // Work and YOLO each learn into their own vault; Learn uses its academic vault through learn.ts.
         const lessonMode = mode === 'learn' ? undefined : mode;
@@ -462,7 +464,10 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         const baseInstructions = mode === 'learn' ? await learn.instructions(abort.signal)
           : mode === 'yolo' ? YOLO_INSTRUCTIONS
           : [WORK_INSTRUCTIONS, ...(regressions ? [LEARNING_INSTRUCTIONS] : []), ...(reviewTurn ? [SUBAGENT_INSTRUCTIONS] : []), ...(workflowOn ? [WORKFLOW_INSTRUCTIONS] : [])].join('\n\n');
-        const instructions = lessonsOn ? `${baseInstructions}\n\n${LESSON_INSTRUCTIONS}` : baseInstructions;
+        const instructions = [baseInstructions,
+          ...(tools.some(tool => tool.name === VISUAL_TOOL) ? ['Use publish_visual proactively when a local visual materially improves the answer. No slash command is required. Do not paste raw OpenUI Lang into the reply unless asked for code.'] : []),
+          ...(lessonsOn ? [LESSON_INSTRUCTIONS] : []),
+        ].join('\n\n');
         const project = mode === 'learn' ? '' : projectInstructions(workspace);
         const related = regressions ? await regressions.related(source => text.includes(source)) : [];
         const historical = regressions && session?.earlierTurns?.length ? session.earlierTurns : undefined;
@@ -503,7 +508,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         let failedEffect = false;
         const toolStarted = new Map<string | undefined, number>();
         const recordEffect = (event: ToolEvent) => {
-          if (event.toolName === 'unknown' || event.toolName === SKILL_TOOL || event.toolName === 'ask_question' || event.toolName === 'save_lesson' ||
+          if (event.toolName === 'unknown' || event.toolName === SKILL_TOOL || event.toolName === 'ask_question' || event.toolName === 'save_lesson' || event.toolName === VISUAL_TOOL ||
               READ_ONLY_TOOLS.has(event.toolName) || SUBAGENT_TOOLS.has(event.toolName)) return;
           if (event.phase === 'started') mutationAttempted = true;
           if (event.phase === 'failed' || event.phase === 'blocked') failedEffect = true;

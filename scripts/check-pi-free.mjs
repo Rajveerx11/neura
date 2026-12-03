@@ -19,6 +19,7 @@ export const REVIEWED_LICENSES = Object.freeze({
   'axe-core@4.14.1': { license: 'MPL-2.0', reason: 'Unmodified development-only accessibility dependency under file-level copyleft; not part of the runtime graph.' },
 });
 export const REVIEWED_INSTALL_SCRIPTS = Object.freeze({
+  '@openuidev/lang-core@1.2.0': 'Reviewed optional PostHog install telemetry; supported installs skip it with --ignore-scripts.',
   'tesseract.js@7.0.0': '`opencollective-postinstall || true` donation banner only; every supported install uses --ignore-scripts.',
 });
 

@@ -2,9 +2,8 @@
 
 ## Active graphs (2026-11-15)
 
-Current runtime pins are `@ai-sdk/openai@4.0.106`,
-`@ai-sdk/anthropic@4.0.93`, `typebox@1.4.4`, `yaml@2.9.1` and `zod@4.6.7`. Root development
-pins and the separate Learn graph are recorded in the
+The active runtime pins are in [`package.json`](../package.json). Root development
+pins and the separate Learn graph were originally reviewed in the
 [M1 closure review](MASTRA_V1_DEPENDENCIES.md#m1-package-closure-review-2026-11-05).
 The nested graph currently pins canvas `1.1.0`, PDF.js `6.5.438`, Tesseract `7.0.0`,
 English OCR data `1.0.0`, saxes `6.0.0` and yauzl `3.4.0`.
@@ -22,6 +21,16 @@ separate from Neura's Apache-2.0 source license.
 with zero runtime dependencies or install hooks. Neura parses bounded YAML
 frontmatter and reads two scalar values from the document tree. Collections and
 permission fields have no effect on tool access.
+
+`@openuidev/lang-core@1.2.0` is MIT-licensed. Review covered the published parser
+entry point and install hook, the resolved `ci-info@4.5.0` dependency (MIT),
+and the official [component](https://www.openui.com/docs/openui-lang/defining-components)
+and [telemetry](https://www.openui.com/docs/openui-lang/telemetry) docs. Neura
+uses the completed streaming-parser path, which does not call the runtime
+telemetry hooks in this version. The package has an opt-out install telemetry
+hook; supported installs use `--ignore-scripts`, so it never runs. Neura does
+not use the OpenUI browser bundle, query runtime, or Gateway. The app renders
+its own allowlisted components from bounded, validated data.
 
 `@mastra/core` was removed on 2026-11-14 because its bundled EE code is not licensed for
 production use or redistribution; `check:pi-free` fails if any `@mastra/*` package or import

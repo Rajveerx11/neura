@@ -21,7 +21,8 @@ export const LearnLessonSchema = Type.Object({
   title: text(160), goal: text(500), steps: texts(1, 5, 120), currentStep: Type.Integer({ minimum: 0, maximum: 4 }),
   phase: Type.Optional(Type.Union(["probe", "teach", "check", "practice", "review"].map(value => Type.Literal(value)))),
   conceptId: Type.Optional(id), stepId: Type.Optional(id),
-  bullets: texts(0, 5, 300), example: Type.Optional(text(2000)),
+  // The workshop bounds the total input, then drops unusable visual code without rejecting the lesson.
+  bullets: texts(0, 5, 300), example: Type.Optional(text(2000)), visual: Type.Optional(Type.String()),
   diagram: Type.Optional(Type.Object({
     kind: Type.Union([Type.Literal("flow"), Type.Literal("er"), Type.Literal("sequence")]),
     title: text(160),
