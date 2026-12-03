@@ -243,10 +243,22 @@ function imageFile(part: any) {
   return { type: "file", mediaType: part.mediaType ?? inline?.[1] ?? "image/*", data, ...partOptions(part) };
 }
 
+function replayOutput(toolName: string, output: any) {
+  if (toolName !== 'learn_progress' || output?.type !== 'content' || !Array.isArray(output.value)) return output;
+  return { ...output, value: output.value.map((item: any) => {
+    if (item?.type !== 'text' || typeof item.text !== 'string') return item;
+    try {
+      const result = JSON.parse(item.text);
+      if (!result?.currentLesson || !Object.hasOwn(result.currentLesson, 'visual')) return item;
+      return { ...item, text: JSON.stringify({ ...result, currentLesson: replayInput('learn_lesson', result.currentLesson) }) };
+    } catch { return item; }
+  }) };
+}
+
 /** Saved history keeps images as plain `media` parts; the provider contract wants `file` parts. */
 function toolOutput(part: any) {
   // Sessions saved before 2026-11-14 hold the model-facing output under the retired framework's namespace.
-  const output = part.providerOptions?.mastra?.modelOutput ?? part.output;
+  const output = replayOutput(part.toolName, part.providerOptions?.mastra?.modelOutput ?? part.output);
   if (output?.type !== "content" || !Array.isArray(output.value)) return output;
   return { type: "content", value: output.value.map((item: any) => item?.type === "media"
     ? { type: "file", mediaType: item.mediaType, data: { type: "data", data: item.data } } : item) };
@@ -404,9 +416,14 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
     const text = displayOnly ? display : [answer, display].filter(Boolean).join("\n") || fallback;
     if (text) showText(text);
     checkCurrent();
-    const safeHistory = messages.map(message => message.role === 'assistant' && Array.isArray(message.content)
-      ? { ...message, content: message.content.map((part: any) => part.type === 'tool-call' ? { ...part, input: replayInput(part.toolName, part.input) } : part) }
-      : message);
+    const safeHistory = messages.map(message => {
+      if (!Array.isArray(message.content)) return message;
+      return { ...message, content: message.content.map((part: any) => {
+        if (part.type === 'tool-call') return { ...part, input: replayInput(part.toolName, part.input) };
+        if (part.type === 'tool-result') return { ...part, output: replayOutput(part.toolName, part.output) };
+        return part;
+      }) };
+    });
     return { text, messages: [...safeHistory, ...history], stopReason, actionFailed: turn.actionFailed(), ...(usage ? { usage } : {}) };
   } finally {
     turn.close();
