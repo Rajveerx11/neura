@@ -7,9 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { Type } from 'typebox';
 import { learnPathInside, realLearnDirectory, writeLearnExclusive } from '../agent/neura/learn-files.ts';
 import { OPENUI_FORMAT, OPENUI_MAX_SOURCE, renderOpenUIDocument } from '../agent/neura/openui.ts';
-import type { ToolDefinition, ToolResult } from './runtime.ts';
-
-export const VISUAL_TOOL = 'publish_visual';
+import { VISUAL_TOOL, type ToolDefinition, type ToolResult } from './runtime.ts';
 const notice = (text: string): ToolResult => ({ content: [{ type: 'text', text }], modelOnly: true });
 const runFile = promisify(execFile);
 // Unknown or network-backed filesystems fall back to text without creating a file.
@@ -36,7 +34,7 @@ const description = `Publish an offline visual alongside your normal answer. Use
 export function visualTool(workspace: string, mode: 'work' | 'yolo', current: () => boolean, markdown: boolean): ToolDefinition {
   let used = false;
   return {
-    name: VISUAL_TOOL, description, omitReplayInput: true,
+    name: VISUAL_TOOL, description,
     parameters: Type.Object({ program: Type.String({ minLength: 1, maxLength: OPENUI_MAX_SOURCE }) }, { additionalProperties: false }),
     async execute(input, { signal }) {
       function fence() {

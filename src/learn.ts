@@ -89,9 +89,9 @@ export function createLearnWorkshop(workspace: string, isActive: () => boolean, 
   }
   function tools(): ToolDefinition[] {
     const exposedEpoch = epoch;
-    const tool = (name: string, description: string, parameters: any, execute: (params: any, signal?: AbortSignal) => Promise<any>, omitReplayInput?: ToolDefinition['omitReplayInput']): ToolDefinition => {
+    const tool = (name: string, description: string, parameters: any, execute: (params: any, signal?: AbortSignal) => Promise<any>): ToolDefinition => {
       const schema = z.fromJSONSchema(parameters);
-      return { name, description, parameters, omitReplayInput, execute: (input, { signal }) => exclusive(exposedEpoch, async () => {
+      return { name, description, parameters, execute: (input, { signal }) => exclusive(exposedEpoch, async () => {
         if (Buffer.byteLength(JSON.stringify(input) ?? '') > 128 * 1024) throw new Error('Learning input exceeds 128 KiB.');
         return execute(schema.parse(input), signal);
       }, signal) };
@@ -146,7 +146,7 @@ export function createLearnWorkshop(workspace: string, isActive: () => boolean, 
         state.nextStep = params.steps[params.currentStep];
         await mirror({ ...evidenceIdentity(state), type: 'concept', lessonId: params.id, lessonRevision: learnLessonRevision(params), title: params.title, topic: params.title, relations: state.path?.edges.filter(edge => edge.to === state.conceptId).map(edge => ({ type: 'requires' as const, conceptId: edge.from })) ?? [], goal: params.goal, bullets: [...params.bullets], example: params.example ?? '', nextStep: state.nextStep }, exposedEpoch, signal);
         return { ...result({ board, message: 'Open this local HTML file. Try the exercise; submit via /learn answer. Use /learn save to retain progress.', citationCheck: 'Source identity and exact excerpt validated, not semantic support for every claim.' }), terminate: true, display: renderLearnCardText(params, board, markdown) };
-      }, ['visual']),
+      }),
       tool('learn_exercise', 'Evaluate the complete actual latest learner answer exactly once. Never invent attempts or submit your own solution. Ends the turn for learner feedback.', Type.Object({ answer: Type.String({ minLength: 1, maxLength: 4000 }), assisted: Type.Optional(Type.Boolean()) }, { additionalProperties: false }), async (params, signal) => {
         if (!lastUserText || normalize(lastUserText) !== normalize(params.answer)) throw new Error('Submit the learner’s complete latest answer once, or use /learn answer.');
         lastUserText = '';

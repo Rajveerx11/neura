@@ -1,5 +1,4 @@
 import { Type } from "typebox";
-import { OPENUI_MAX_SOURCE } from "./openui.ts";
 
 const text = (maxLength = 500) => Type.String({ minLength: 1, maxLength });
 const texts = (minItems: number, maxItems: number, maxLength = 500) => Type.Array(text(maxLength), { minItems, maxItems });
@@ -22,7 +21,8 @@ export const LearnLessonSchema = Type.Object({
   title: text(160), goal: text(500), steps: texts(1, 5, 120), currentStep: Type.Integer({ minimum: 0, maximum: 4 }),
   phase: Type.Optional(Type.Union(["probe", "teach", "check", "practice", "review"].map(value => Type.Literal(value)))),
   conceptId: Type.Optional(id), stepId: Type.Optional(id),
-  bullets: texts(0, 5, 300), example: Type.Optional(text(2000)), visual: Type.Optional(text(OPENUI_MAX_SOURCE)),
+  // The workshop bounds the total input, then drops unusable visual code without rejecting the lesson.
+  bullets: texts(0, 5, 300), example: Type.Optional(text(2000)), visual: Type.Optional(Type.String()),
   diagram: Type.Optional(Type.Object({
     kind: Type.Union([Type.Literal("flow"), Type.Literal("er"), Type.Literal("sequence")]),
     title: text(160),

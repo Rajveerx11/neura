@@ -12,7 +12,7 @@ import { loginCodex, logoutCodex } from './auth.ts';
 import { createLearnWorkshop } from './learn.ts';
 import { createReadOnlyTools, createWorkspaceTools, projectInstructions, READ_ONLY_TOOLS, WORK_INSTRUCTIONS, assertWorkspaceOutsideNeuraHome } from './work.ts';
 import { contextWindow, createConfiguredModel, isDirectGatewayModel, isGatewayProvider, listCodexModels, listGatewayModels, PROVIDER_KINDS, type ProviderConfig } from './providers.ts';
-import { DEFAULT_TURN_STEPS, runTurn, ToolFeedbackError, WORK_TURN_STEPS, type TurnUsage, type ToolEvent, type TurnLimit, type RunTurnOptions } from './runtime.ts';
+import { DEFAULT_TURN_STEPS, runTurn, ToolFeedbackError, VISUAL_TOOL, WORK_TURN_STEPS, type TurnUsage, type ToolEvent, type TurnLimit, type RunTurnOptions } from './runtime.ts';
 import { verifyWorkspace, workspaceReceiptStatus, type WorkspaceReceipt } from './verification.ts';
 import { loadWorkspaceReceipt, saveWorkspaceReceipt } from './verification-store.ts';
 import { RegressionMemory, LEARNING_INSTRUCTIONS } from './regression-memory.ts';
@@ -25,7 +25,7 @@ import { LESSON_INSTRUCTIONS, lessonTool, recallLessons, type Lesson } from './m
 import { configuredVault, selfLearningStatus, setSelfLearning } from '../agent/neura/learn-vault.ts';
 import { MAX_IMAGE_BYTES, readClipboardImage } from './clipboard-image.ts';
 import { createYoloTools, runOnHost, YOLO_CONFIRMATION, YOLO_INSTRUCTIONS, YOLO_WARNING } from './yolo.ts';
-import { visualTool, VISUAL_TOOL } from './visual.ts';
+import { visualTool } from './visual.ts';
 import { createTerminalUI, terminalText, commandMatches, type Mode, type TerminalStatus } from './terminal-ui.ts';
 import { discoverSkills, skillName, skillRoots, skillTurn, SKILL_TOOL, withoutSkillResults, type InstalledSkill } from './skills.ts';
 import { clearDraft, createCommandKeyboard } from './prompt-input.ts';

@@ -32,8 +32,6 @@ export type ToolDefinition = {
   name: string;
   description: string;
   parameters: Record<string, any>;
-  /** Drop local-only payloads from provider replay and saved chat, not from execution. */
-  omitReplayInput?: true | readonly string[];
   execute: (input: any, context: { signal?: AbortSignal }) => Promise<ToolResult>;
 };
 
@@ -254,6 +252,18 @@ function toolOutput(part: any) {
     ? { type: "file", mediaType: item.mediaType, data: { type: "data", data: item.data } } : item) };
 }
 
+export const VISUAL_TOOL = 'publish_visual';
+function replayInput(toolName: string, input: unknown): unknown {
+  // Local visual programs remain ephemeral even when the tool is unavailable, rejected or resumed.
+  if (toolName === VISUAL_TOOL) return {};
+  if (toolName === 'learn_lesson') {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const { visual: _visual, ...rest } = input as Record<string, unknown>;
+    return rest;
+  }
+  return input;
+}
+
 /** Neura history (the shape `src/session.ts` validates) to a provider prompt. Never mutates history. */
 export function modelPrompt(instructions: string, messages: any[]): any[] {
   const parts = (content: any): any[] => typeof content === "string" ? [{ type: "text", text: content }] : content;
@@ -261,7 +271,7 @@ export function modelPrompt(instructions: string, messages: any[]): any[] {
     role: message.role,
     content: parts(message.content).map((part: any) => {
       if (part.type === "image") return imageFile(part);
-      if (part.type === "tool-call") return { type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: part.input, ...partOptions(part) };
+      if (part.type === "tool-call") return { type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: replayInput(part.toolName, part.input), ...partOptions(part) };
       if (part.type === "tool-result") return { type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, output: toolOutput(part), ...partOptions(part) };
       return { type: part.type, text: part.text, ...partOptions(part) };
     }),
@@ -282,7 +292,6 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
   };
   checkCurrent();
   const turn = createTurnTools(tools, signal, onToolEvent, current);
-  const replayOmissions = new Map(tools.map(tool => [tool.name, tool.omitReplayInput]));
   const history: any[] = [];
   let answer = "";
   let reasoningFailed = false;
@@ -358,12 +367,7 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
           if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = undefined; } }
           const known = Object.hasOwn(turn.tools, part.toolName);
           calls.push({ part, args, known });
-          const omit = replayOmissions.get(part.toolName);
-          let input = args ?? {};
-          if (omit === true) input = {};
-          else if (omit) input = args && typeof args === 'object' && !Array.isArray(args)
-            ? Object.fromEntries(Object.entries(args).filter(([key]) => !omit.includes(key))) : {};
-          said.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input, ...partOptions(part) });
+          said.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: replayInput(part.toolName, args ?? {}), ...partOptions(part) });
         }
       }
       if (reasoningFailed) break;
@@ -400,7 +404,10 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
     const text = displayOnly ? display : [answer, display].filter(Boolean).join("\n") || fallback;
     if (text) showText(text);
     checkCurrent();
-    return { text, messages: [...messages, ...history], stopReason, actionFailed: turn.actionFailed(), ...(usage ? { usage } : {}) };
+    const safeHistory = messages.map(message => message.role === 'assistant' && Array.isArray(message.content)
+      ? { ...message, content: message.content.map((part: any) => part.type === 'tool-call' ? { ...part, input: replayInput(part.toolName, part.input) } : part) }
+      : message);
+    return { text, messages: [...safeHistory, ...history], stopReason, actionFailed: turn.actionFailed(), ...(usage ? { usage } : {}) };
   } finally {
     turn.close();
   }
