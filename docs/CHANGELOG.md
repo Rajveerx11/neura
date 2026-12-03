@@ -4,8 +4,8 @@
 
 ### Offline OpenUI visuals
 
-Neura can add a visual when it makes an explanation clearer. Learn shows it in
-its existing lesson board. Work and YOLO show a local browser link alongside
+Neura can add a visual when it makes an explanation clearer. Learn shows it on
+teach cards in the existing lesson board. Work and YOLO show a local browser link alongside
 the text answer. Visuals cannot run tools or change progress. See
 [examples](USAGE.md#automatic-visuals). This change is not in a published release.
 

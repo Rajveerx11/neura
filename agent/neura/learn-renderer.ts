@@ -215,7 +215,7 @@ export function renderLearnHtml(lesson: LearnLesson, options: { historical?: boo
   const revision = learnBoardRevision(lesson, options.curriculum?.path);
   const styleHash = createHash("sha256").update(CSS).digest("base64");
   const { visual: source, ...browserLesson } = lesson;
-  const visual = renderOpenUI(source);
+  const visual = lesson.phase === 'teach' ? renderOpenUI(source) : null;
   const json = JSON.stringify(browserLesson).replace(/</g, "\\u003c").replace(/>/g, "\\u003e").replace(/&/g, "\\u0026");
   const historicalNotice = options.historical ? '<p role="note"><strong>Saved snapshot — source excerpts have not been reverified.</strong> Reimport originals before relying on current citations.</p>' : "";
   const answer = exercise.kind === "choice" ? `<fieldset><legend>Choose one answer</legend>${exercise.options.map((option, index) => `<label class="option"><input type="radio" name="answer" value="${index + 1}"/><span>${escapeHtml(option)}</span></label>`).join("")}</fieldset>` : `<label for="answer">${exercise.kind === "sql" ? "Your SELECT query" : "Your answer"}</label><textarea id="answer" maxlength="8000" spellcheck="false" placeholder="${exercise.kind === "sql" ? "SELECT ..." : "Try it in your own words"}"></textarea>`;

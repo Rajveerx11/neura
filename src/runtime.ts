@@ -32,6 +32,8 @@ export type ToolDefinition = {
   name: string;
   description: string;
   parameters: Record<string, any>;
+  /** Drop local-only payloads from provider replay and saved chat, not from execution. */
+  omitReplayInput?: true | readonly string[];
   execute: (input: any, context: { signal?: AbortSignal }) => Promise<ToolResult>;
 };
 
@@ -280,6 +282,7 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
   };
   checkCurrent();
   const turn = createTurnTools(tools, signal, onToolEvent, current);
+  const replayOmissions = new Map(tools.map(tool => [tool.name, tool.omitReplayInput]));
   const history: any[] = [];
   let answer = "";
   let reasoningFailed = false;
@@ -355,7 +358,12 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
           if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = undefined; } }
           const known = Object.hasOwn(turn.tools, part.toolName);
           calls.push({ part, args, known });
-          said.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: args ?? {}, ...partOptions(part) });
+          const omit = replayOmissions.get(part.toolName);
+          let input = args ?? {};
+          if (omit === true) input = {};
+          else if (omit) input = args && typeof args === 'object' && !Array.isArray(args)
+            ? Object.fromEntries(Object.entries(args).filter(([key]) => !omit.includes(key))) : {};
+          said.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input, ...partOptions(part) });
         }
       }
       if (reasoningFailed) break;
@@ -384,7 +392,7 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
     if (reasoningFailed) throw new Error("Reasoning display failed. Some actions may already have completed; inspect current state before retrying.");
     if (turn.reportingFailed()) throw new Error("Tool status output failed. Some actions may already have completed; inspect current state before retrying.");
     const display = turn.results.flatMap((result) => result.display ? [result.display] : []).join("\n");
-    if (stopReason === "finished" && !answer.trim() && !display && hideToolText) throw new Error("Model finished without an answer.");
+    if (stopReason === "finished" && !answer.trim() && hideToolText && !(display && turn.isTerminated())) throw new Error("Model finished without an answer.");
     const toolText = hideToolText ? "" : turn.results.filter(result => !result.modelOnly)
       .flatMap(result => result.content.filter(part => part.type === "text").map(part => part.text)).join("\n");
     const fallback = stopReason === "finished" ? display || toolText || "Turn ended without assistant text." : "";

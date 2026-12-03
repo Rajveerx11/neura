@@ -97,13 +97,15 @@ when a trace, comparison or chart makes the answer clearer. Ask for plain text
 if you do not want one. It still gives a text answer; open the printed `file://`
 URL in a browser on the machine running Neura. The same URL appears in T3.
 
-- **Learn:** Worked visuals appear inside the existing lesson board. Try:
+- **Learn:** Worked visuals appear on teach cards in the existing lesson board,
+  not on assessed cards. Try:
   “Teach binary search by stepping through the search for 11 in
   `[2, 4, 7, 9, 11, 13, 17]`.” Follow the usual diagnostic and plan prompts
   to reach the teach card. Use `/learn board` to see the current URL. Visual
   controls do not submit an answer or advance the lesson.
-- **Work and YOLO:** One visual per turn, in a temporary HTML file outside the
-  project. Try: “Compare these measured build times in a chart: baseline 80 ms,
+- **Work and YOLO:** One visual per turn, in a temporary HTML file on a local
+  drive outside the project. If local storage is unavailable, Neura stays in
+  text. Try: “Compare these measured build times in a chart: baseline 80 ms,
   optimized 40 ms. No workspace changes.” The visual does not change approvals
   or count as verification. Temporary files may be removed by the OS.
 
