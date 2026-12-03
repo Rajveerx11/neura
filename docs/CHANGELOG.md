@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Offline OpenUI visuals
+
+Neura can add a visual when it makes an explanation clearer. Learn shows it in
+its existing lesson board. Work and YOLO show a local browser link alongside
+the text answer. Visuals cannot run tools or change progress. See
+[examples](USAGE.md#automatic-visuals). This change is not in a published release.
+
 ## v2.6.0-rc.3 prerelease: Neura agent loop with Work, Learn and YOLO
 
 Current source is development/testing only, with synthetic, non-sensitive data.

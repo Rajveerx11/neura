@@ -1,5 +1,12 @@
 # Neura status
 
+## Automatic visuals (source checkout)
+
+Neura can create offline OpenUI visuals in Learn, Work and YOLO. Learn embeds
+one in the lesson board. Work and YOLO produce a temporary file when the model
+chooses to publish a visual. Rendering cannot invoke tools or grant approvals.
+See [examples](USAGE.md#automatic-visuals) and [dependency review](DEPENDENCIES.md#active-graphs-2026-11-15).
+
 ## Self-learning vaults (2026-11-24)
 
 Self-learning is on by default. `/selflearn` shows each mode's vault, and

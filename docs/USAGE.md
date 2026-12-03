@@ -14,7 +14,7 @@ neura --cwd C:\path\to\project --prompt "Summarize the project structure" --no-h
 
 `--prompt` runs one turn and cannot grant approvals. Policy-allowed Work commands
 can still run in the sandbox. `--no-history` disables chat persistence, not credential
-writes or Learn artifacts. `neura --help` lists current flags.
+writes or local visual artifacts. `neura --help` lists current flags.
 
 ## Providers
 
@@ -89,6 +89,26 @@ committed Git baseline and never commits, pushes or merges.
 Switch to `/mode learn` and ask for one concept, a worked example and an exercise.
 Use `/learn answer TEXT` to answer or `/learn hint` for help. The browser can
 prepare a command you paste back into Neura. See [lesson workflow](LEARN_MODE.md).
+
+## Automatic visuals
+
+No command or OpenUI account is needed. Neura can add an offline browser visual
+when a trace, comparison or chart makes the answer clearer. Ask for plain text
+if you do not want one. It still gives a text answer; open the printed `file://`
+URL in a browser on the machine running Neura. The same URL appears in T3.
+
+- **Learn:** Worked visuals appear inside the existing lesson board. Try:
+  “Teach binary search by stepping through the search for 11 in
+  `[2, 4, 7, 9, 11, 13, 17]`.” Follow the usual diagnostic and plan prompts
+  to reach the teach card. Use `/learn board` to see the current URL. Visual
+  controls do not submit an answer or advance the lesson.
+- **Work and YOLO:** One visual per turn, in a temporary HTML file outside the
+  project. Try: “Compare these measured build times in a chart: baseline 80 ms,
+  optimized 40 ms. No workspace changes.” The visual does not change approvals
+  or count as verification. Temporary files may be removed by the OS.
+
+The model chooses when to use a visual. If it skips the visual but you want one,
+ask directly. Invalid visual content falls back to the normal answer or lesson.
 
 ## Loops and schedules
 
