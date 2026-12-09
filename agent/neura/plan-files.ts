@@ -43,10 +43,17 @@ function gitMetadata(cwd: string, args: string[], input?: string): string {
 function privatePath(root: string, target: string): boolean {
   const relative = path.relative(root, target);
   const basename = path.basename(relative);
+  if (SECRET_PATH.test(`/${relative}`) || relative.split(/[\\/]/).some(part => PRIVATE_COMPONENT.test(part))
+    || PRIVATE_FILE.test(basename)) return true;
+  if (!PROFILE_FILE.test(basename)) return false;
   // Include the workspace root: it can sit inside an agent profile.
-  return SECRET_PATH.test(`/${relative}`) || relative.split(/[\\/]/).some(part => PRIVATE_COMPONENT.test(part))
-    || PRIVATE_FILE.test(basename)
-    || (PROFILE_FILE.test(basename) && target.split(path.sep).some(part => PROFILE_COMPONENT.test(part)));
+  if (target.split(path.sep).some(part => PROFILE_COMPONENT.test(part))) return true;
+  const profile = process.env.PI_CODING_AGENT_DIR;
+  if (!profile) return false;
+  const configured = path.resolve(profile);
+  if (isPathInside(configured, target)) return true;
+  try { return isPathInside(fs.realpathSync.native(configured), target); }
+  catch { return false; } // No canonical match if the configured profile cannot be resolved.
 }
 
 function validateModelPath(requested: string): void {
