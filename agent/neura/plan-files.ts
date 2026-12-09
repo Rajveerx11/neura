@@ -1,9 +1,11 @@
 // Plan's local inspection service. Never execute a model-supplied shell command.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { SECRET_PATH, findProjectRoot, isPathInside } from "./plan-policy.ts";
 import { AUTOMATIC_GIT_ARGUMENTS, automaticGitEnvironment, resolveExecutable } from "./process-security.ts";
 import { redactSensitiveText } from "./redaction.ts";
@@ -48,12 +50,18 @@ function privatePath(root: string, target: string): boolean {
   if (!PROFILE_FILE.test(basename)) return false;
   // Include the workspace root: it can sit inside an agent profile.
   if (target.split(path.sep).some(part => PROFILE_COMPONENT.test(part))) return true;
-  const profile = process.env.PI_CODING_AGENT_DIR;
+  let profile = process.env.PI_CODING_AGENT_DIR;
   if (!profile) return false;
-  const configured = path.resolve(profile);
-  if (isPathInside(configured, target)) return true;
-  try { return isPathInside(fs.realpathSync.native(configured), target); }
-  catch { return false; } // No canonical match if the configured profile cannot be resolved.
+  const windows = process.platform === "win32";
+  const drive = windows && !profile.includes("\\") && /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(profile);
+  try {
+    if (drive) profile = `${drive[1]}:/${drive[2] ?? ""}`;
+    else if (profile === "~" || profile.startsWith("~/") || (windows && profile.startsWith("~\\"))) {
+      profile = path.join(homedir(), profile.slice(2));
+    } else if (profile.startsWith("file://")) profile = fileURLToPath(profile);
+    const configured = path.resolve(profile);
+    return isPathInside(configured, target) || isPathInside(fs.realpathSync.native(configured), target);
+  } catch { return false; } // An unresolved profile cannot supply a canonical match.
 }
 
 function validateModelPath(requested: string): void {
