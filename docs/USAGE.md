@@ -52,13 +52,15 @@ Without `--json`, normal output still goes to stdout.
 - `error`: an exception ended the request.
 
 `tools.byName` counts requests, including calls that never started. The other
-counters count their named events. `usage` totals the builder's model steps, including
-review repair turns. It is `null` when a step does not report both token counts
-or no builder usage is available. `mode`, `provider`, and `model` are `null`
-when unavailable. `review` is `ready`, `blocked`, `skipped`, `unavailable`, or
-`not-run`. The receipt excludes prompts, answers, tool arguments and results,
-file paths, and file contents. On failure, `error` is a redacted message capped
-at 300 characters. Details stay on stderr. Otherwise, `error` is `null`.
+counters track the corresponding events seen by the CLI.
+`usage` totals the builder's model steps, including review repair turns. It is
+`null` when a step does not report both token counts or no builder usage is
+available. `mode`, `provider`, and `model` are `null` when unavailable.
+`review` is `ready`, `blocked`, `skipped`, or `unavailable`. Without a review
+outcome it is `not-run`. The receipt excludes prompts, answers, tool arguments
+and results, file paths, and file contents. On failure, `error` is a redacted
+message capped at 300 characters. Details stay on stderr. Otherwise, `error`
+is `null`.
 
 ## Providers
 
