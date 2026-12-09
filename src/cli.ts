@@ -1065,12 +1065,13 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     if (prompt !== undefined) {
       await input(prompt);
       await subagents.settle();
+      // Reading a report consumes its notice, not the subagent's final state.
+      if (receipt && subagents.list().some(agent => agent.state !== 'completed' && !(agent.role === 'worker' && agent.state === 'waiting'))) {
+        receipt.reasons.add('subagent-incomplete');
+      }
       for (const agent of subagents.takeNotices()) {
         say(formatSubagent(agent));
-        if (agent.state !== 'completed') {
-          process.exitCode = 1;
-          receipt?.reasons.add('subagent-incomplete');
-        }
+        if (agent.state !== 'completed') process.exitCode = 1;
       }
       return;
     }
