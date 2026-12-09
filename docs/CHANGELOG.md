@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- `--prompt --json` writes a [one-line run receipt](USAGE.md#one-shot-json-receipt)
+  to stdout. Human-readable output moves to stderr; exit codes stay the same.
+
 ### Offline OpenUI visuals
 
 Neura can add a visual when it makes an explanation clearer. Learn shows it on

@@ -291,6 +291,7 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
       paint('Usage: neura [task] [options]', 'bone'),
       group('Request options', [
         ['-p, --prompt TEXT', 'Run one request. Known commands run in the sandbox; others fail closed.'],
+        ['--json', 'With --prompt only: write one JSON receipt to stdout and send normal output to stderr.'],
         ['--cwd PATH', 'Project directory. Bare interactive launch from ~ opens a scratch workspace.'],
         ['--mode work|learn', 'Start in Work (default) or Learn. Never persisted: a new process starts in Work.'],
         ['--yolo', 'Start in YOLO with no prompt: no sandbox, no approvals, network and full account access. The flag is your consent. Use only on repositories you trust.'],

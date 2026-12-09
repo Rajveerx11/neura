@@ -70,18 +70,85 @@ export type CliBridge = {
   serve: (session: { execute: (text: string) => Promise<boolean>; cancel: () => void }) => Promise<void>;
 };
 
+type PromptReason = 'action-failed' | 'action-blocked' | TurnLimit | 'review-blocked' | 'review-unavailable' |
+  'worker-waiting' | 'subagent-incomplete' | 'verification-failed' | 'error';
+type PromptReceipt = {
+  mode: Mode | null;
+  provider: ProviderConfig['provider'] | null;
+  model: string | null;
+  reasons: Set<PromptReason>;
+  tools: { started: number; returned: number; failed: number; blocked: number; byName: Record<string, number> };
+  usage: Pick<TurnUsage, 'inputTokens' | 'outputTokens'> | null;
+  review: 'ready' | 'blocked' | 'skipped' | 'unavailable' | 'not-run';
+  cancelled: boolean;
+};
+
+const cliOptions = {
+  help: { type: 'boolean', short: 'h' }, check: { type: 'boolean' }, ascii: { type: 'boolean' }, prompt: { type: 'string', short: 'p' }, json: { type: 'boolean' }, cwd: { type: 'string' }, mode: { type: 'string' }, yolo: { type: 'boolean' }, 'dangerously-bypass-approvals-and-sandbox': { type: 'boolean' }, provider: { type: 'string' }, model: { type: 'string' }, 'base-url': { type: 'string' }, resume: { type: 'string' }, 'no-history': { type: 'boolean' }, 'no-thinking': { type: 'boolean' },
+  'reviewer-provider': { type: 'string' }, 'reviewer-model': { type: 'string' }, 'reviewer-base-url': { type: 'string' },
+} as const;
+const parseCliArgs = (args: string[]) => parseArgs({ args, allowPositionals: true, options: cliOptions });
+
+// Allow ordinary model IDs (including vendor/name), not URLs, filesystem paths or secret-shaped IDs.
+function receiptModel(model: string): string | null {
+  return /^[\w.@:+-]+(?:\/[\w.@:+-]+)*$/.test(model) && !/^[a-z]:\/|(?:^|\/)\.{1,2}(?:\/|$)/i.test(model) &&
+    redactSensitiveText(model, 300) === model ? model : null;
+}
+
 /** The terminal and ACP share one loop, policy, workflow and Learn state. */
 export async function main(args = process.argv.slice(2), bridge?: CliBridge): Promise<void> {
+  let parsed: ReturnType<typeof parseCliArgs> | undefined;
+  let parseFailure: unknown;
+  try { parsed = parseCliArgs(args); }
+  catch (error) {
+    if (bridge || !args.includes('--json')) throw error;
+    // Recover only the output format. Invalid arguments must never reach execution.
+    const { values } = parseArgs({ args, strict: false, allowPositionals: true, options: cliOptions });
+    if (values.json !== true || typeof values.prompt !== 'string') throw error;
+    parseFailure = error;
+  }
+  if (parsed && !parsed.values.json) return runCli(parsed, bridge);
+  if (parsed && (parsed.values.prompt === undefined || bridge)) throw new Error('--json requires -p/--prompt in the terminal CLI.');
+  const start = performance.now();
+  const receipt: PromptReceipt = {
+    mode: null, provider: null, model: null, reasons: new Set(),
+    tools: { started: 0, returned: 0, failed: 0, blocked: 0, byName: Object.create(null) },
+    usage: null, review: 'not-run', cancelled: false,
+  };
+  let errorMessage: string | null = null;
+  try {
+    if (!parsed) throw parseFailure;
+    await runCli(parsed, bridge, receipt);
+  } catch (error) {
+    receipt.cancelled ||= error instanceof Error && error.name === 'AbortError';
+    if (!receipt.cancelled) {
+      receipt.reasons.add('error');
+      // Even credential-redacted exception text can echo arbitrary prompts, paths or file contents.
+      errorMessage = redactSensitiveText('Neura failed. Error details [REDACTED]; see stderr.', 300);
+    }
+    failure(error instanceof Error ? error.message : 'Neura failed.');
+    process.exitCode = 1;
+  } finally {
+    const exitCode = Number(process.exitCode ?? 0);
+    let status = 'completed';
+    if (receipt.cancelled) status = 'cancelled';
+    else if (errorMessage) status = 'failed';
+    else if (receipt.reasons.size || exitCode !== 0) status = 'unfinished';
+    stdout.write(JSON.stringify({ schema: 'neura.prompt-receipt/1', status,
+      reasons: status === 'completed' ? [] : [...receipt.reasons], exitCode,
+      mode: receipt.mode, provider: receipt.provider, model: receipt.model,
+      durationMs: Math.round(performance.now() - start), tools: receipt.tools, usage: receipt.usage,
+      review: receipt.review, error: errorMessage }) + '\n');
+  }
+}
+
+async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, bridge?: CliBridge, receipt?: PromptReceipt): Promise<void> {
   const output = bridge ? { write: (text: string) => { bridge.write(text); return true; }, isTTY: false, columns: undefined } : process.stdout;
-  const stdout = output;
   const stderr = bridge ? output : process.stderr;
+  const stdout = receipt ? stderr : output;
   const say = (text: string) => stdout.write(terminalText(text) + '\n');
   const warning = (text: string) => stderr.write(bridge ? redactSensitiveText(text, 8000) + '\n' : terminal(process.stderr).feedback(redactSensitiveText(text, 8000), 'warning') + '\n');
   const failure = (text: string) => bridge ? warning(text) : process.stderr.write(terminal(process.stderr).feedback(redactSensitiveText(text, 8000), 'error') + '\n');
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
-    help: { type: 'boolean', short: 'h' }, check: { type: 'boolean' }, ascii: { type: 'boolean' }, prompt: { type: 'string', short: 'p' }, cwd: { type: 'string' }, mode: { type: 'string' }, yolo: { type: 'boolean' }, 'dangerously-bypass-approvals-and-sandbox': { type: 'boolean' }, provider: { type: 'string' }, model: { type: 'string' }, 'base-url': { type: 'string' }, resume: { type: 'string' }, 'no-history': { type: 'boolean' }, 'no-thinking': { type: 'boolean' },
-    'reviewer-provider': { type: 'string' }, 'reviewer-model': { type: 'string' }, 'reviewer-base-url': { type: 'string' },
-  } });
   if (values.help) {
     stdout.write(terminal().help(true) + '\n');
     return;
@@ -102,6 +169,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
   if (values.mode !== undefined && !['work', 'learn'].includes(values.mode)) throw new Error('Only --mode work and --mode learn are available.');
   if (yoloFlag && values.mode !== undefined) throw new Error('--yolo cannot be combined with --mode.');
   let mode: Mode = yoloFlag ? 'yolo' : values.mode === 'learn' ? 'learn' : 'work';
+  if (receipt) receipt.mode = mode;
   let generation = 0;
   let wakeForSubagents: (() => void) | undefined;
   const subagents = createSubagents(() => wakeForSubagents?.());
@@ -114,6 +182,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
   const defaultBaseURL = (kind: string) => kind === 'local' ? 'http://127.0.0.1:8080/v1' : undefined;
   const providerKind = values.provider ?? process.env.NEURA_PROVIDER ?? 'openai-codex';
   if (!isProvider(providerKind)) throw new Error('Unsupported provider.');
+  if (receipt) receipt.provider = providerKind;
   const reviewerKind = values['reviewer-provider'] ?? process.env.NEURA_REVIEWER_PROVIDER;
   const reviewerModel = values['reviewer-model'] ?? process.env.NEURA_REVIEWER_MODEL;
   const reviewerURL = values['reviewer-base-url'] ?? process.env.NEURA_REVIEWER_BASE_URL;
@@ -128,6 +197,10 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
   let modelExplicit = configuredModel !== undefined;
   let showReasoning = Boolean(bridge && !values['no-thinking']);
   let provider: ProviderConfig = { provider: providerKind, model: configuredModel ?? '', baseURL: values['base-url'] ?? process.env.NEURA_BASE_URL ?? defaultBaseURL(providerKind) };
+  const recordProvider = () => {
+    if (receipt) { receipt.provider = provider.provider; receipt.model = receiptModel(provider.model); }
+  };
+  recordProvider();
   const modelLabel = (value: string, kind: ProviderConfig['provider']) => terminalText(
     isGatewayProvider(kind) && isDirectGatewayModel(value) ? value : redactSensitiveText(value || '(not selected)', 200));
   // Explicit reviewer only; otherwise the reviewer follows the current builder model (same-family, labelled weaker).
@@ -214,6 +287,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
       return;
     }
     interrupts = [];
+    if (receipt) receipt.cancelled = true;
     if (abort) abort.abort();
     else { interruptedExit = true; inputClosed.abort(); subagents.cancelRunning(); }
   };
@@ -356,6 +430,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
       abort?.signal.throwIfAborted();
       await freshConversation(next);
       provider = next; modelExplicit = true;
+      recordProvider();
       advanceGeneration(); learn.invalidate();
       say(`Model: ${modelLabel(provider.model, provider.provider)} (${provider.provider}). A fresh conversation is selected.`);
     }
@@ -418,6 +493,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
       pauseActivity = endLine;
       const expected = generation;
       let taskStarted = false;
+      if (receipt) receipt.usage = null;
       try {
         if (!provider.model) {
           if (provider.provider !== 'openai-codex') throw new Error('Choose a model with --model or /model PROVIDER MODEL [URL].');
@@ -425,6 +501,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
           const choices = await listCodexModels({ signal: abort.signal, baseURL: provider.baseURL });
           endLine();
           provider = { ...provider, model: choices[0].id }; modelExplicit = false;
+          recordProvider();
         }
         // Images ride only on the task that names their label; any others are discarded with the draft.
         const images = [...pastedImages].filter(([label]) => text.includes(label));
@@ -515,6 +592,13 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         };
         const showTool = (event: ToolEvent, invocationId?: string, child?: string) => {
           recordEffect(event);
+          if (receipt) {
+            const { phase, toolName } = event;
+            if (phase === 'requested') receipt.tools.byName[toolName] = (receipt.tools.byName[toolName] ?? 0) + 1;
+            else if (phase !== 'cancelled') receipt.tools[phase]++;
+            if (phase === 'failed') receipt.reasons.add('action-failed');
+            if (phase === 'blocked') receipt.reasons.add('action-blocked');
+          }
           const toolName = child ? `${child}: ${event.toolName}` : event.toolName;
           bridge?.onToolEvent?.({ ...event, toolName }, invocationId);
           if (bridge?.onToolEvent || event.phase === 'requested') return;
@@ -572,10 +656,12 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
             const result = await subagents.request(delegation, subagentScope, abort.signal);
             report = formatSubagent(result);
             actionFailed = !['completed', 'running'].includes(result.state);
+            if (actionFailed) receipt?.reasons.add('subagent-incomplete');
           } catch (error) {
             if (!(error instanceof ToolFeedbackError)) throw error;
             report = error.message;
             actionFailed = true;
+            receipt?.reasons.add('action-failed');
           }
           abort.signal.throwIfAborted();
           turnOptions.onText?.(report);
@@ -586,6 +672,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         const waitingWorker = subagents.waitingWorker(abort.signal);
         if (regressions?.outstanding.size || recovery?.failedChecks?.length) {
           failedEffect = true;
+          receipt?.reasons.add('verification-failed');
           say('A focused regression check still failed or could not finish.');
         }
         let actionFailed = outcome.actionFailed || failedEffect;
@@ -596,6 +683,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         // A request's usage includes its workflow fix turns; any unreported count makes the total unknown.
         lastTurnUsage = owned ? outcome.usage : lastTurnUsage && outcome.usage
           ? { inputTokens: lastTurnUsage.inputTokens + outcome.usage.inputTokens, outputTokens: lastTurnUsage.outputTokens + outcome.usage.outputTokens, contextTokens: outcome.usage.contextTokens } : undefined;
+        if (receipt && lastTurnUsage) receipt.usage = { inputTokens: lastTurnUsage.inputTokens, outputTokens: lastTurnUsage.outputTokens };
         if (taskStarted) {
           try { await persistRecovery({ ...recovery!, stage: 'running' }, expected, memory); }
           catch (error) {
@@ -609,6 +697,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
           catch { historySaveFailed = true; warning('Turn completed, but history was not saved safely. Do not repeat a mutation merely to save its result.'); }
         }
         if (outcome.stopReason !== 'finished') {
+          receipt?.reasons.add(outcome.stopReason);
           const limit = outcome.stopReason === 'step-limit' ? `${maxSteps}-step limit` : 'model output limit';
           bridge?.onTurnLimit?.(outcome.stopReason);
           if (!rl && !bridge) process.exitCode = 1;
@@ -623,12 +712,14 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
           fixStopped = true;
           say(`Task unfinished after a failed ${mode === 'yolo' ? 'YOLO' : 'Work'} action. Inspect its effects before continuing.`);
         } else if (waitingWorker) {
+          receipt?.reasons.add('worker-waiting');
           fixStopped = true;
           say(`Worker ${waitingWorker} needs a reply. Use /subagent wait ${waitingWorker} to read its question.`);
         } else if (review && baseline) {
           if (!await workflow(text, baseline, false)) actionFailed = true;
         }
         else if (review && (mutationAttempted || resumingTask)) {
+          recordReview('unavailable');
           fixStopped = true; // An unavailable original base must never become a completed/rebased task.
           if (mutationAttempted && !baselineWarned) {
             baselineWarned = true; // once per session; plain chat stays answer-only
@@ -660,12 +751,19 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         throw error;
       } finally { endLine(); if (owned) { abort = undefined; pauseActivity = () => {}; } }
     }
+    function recordReview(state: PromptReceipt['review']) {
+      if (!receipt) return;
+      receipt.review = state;
+      if (state === 'unavailable') receipt.reasons.add('review-unavailable');
+      if (state === 'blocked') receipt.reasons.add('review-blocked');
+    }
     async function workflow(task: string, baseline: TreeSnapshot | null, manual: boolean) {
       const expected = generation;
       fixStopped = false;
       const current = baseline ? await captureWorktree(workspace, { signal: abort?.signal }) : null;
       if (generation !== expected || mode !== 'work' || abort?.signal.aborted) return false;
       if (baseline && current?.head !== baseline.head) {
+        recordReview('unavailable');
         fixStopped = true;
         say('Review unavailable: HEAD changed since the original task base. The reviewer diffs current HEAD and cannot attest historical task changes. Original base retained; inspect committed changes separately.');
         return false;
@@ -680,6 +778,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         current: () => generation === expected && mode === 'work',
         report: line => say(line),
       });
+      recordReview(outcome.unavailable ? 'unavailable' : outcome.state);
       if (outcome.state === 'blocked') fixStopped = true;
       if (outcome.receipt && generation === expected) lastReview = { generation, receipt: outcome.receipt };
       return outcome.state !== 'blocked';
@@ -741,7 +840,10 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
       if (!text.startsWith('/')) { await turn(text); return true; }
       const [, command, rest = ''] = /^\/(\S+)(?:\s+([\s\S]*))?$/.exec(text.trim()) ?? [];
       if (command === 'quit' || command === 'exit') return false;
-      if (command === 'verify' && rest !== 'status' && recovery && (!recovery.baseline || reconciliationRequired)) throw new Error('Verification unavailable: original task base snapshot or reconciliation is missing. Inspect effects; no newer HEAD was substituted.');
+      if (command === 'verify' && rest !== 'status' && recovery && (!recovery.baseline || reconciliationRequired)) {
+        receipt?.reasons.add('verification-failed');
+        throw new Error('Verification unavailable: original task base snapshot or reconciliation is missing. Inspect effects; no newer HEAD was substituted.');
+      }
       if (command === 'help') stdout.write(terminal().help() + '\n');
       else if (command === 'status') {
         if (rest.trim()) throw new Error('Use /status without arguments.');
@@ -768,18 +870,21 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
             if (!verificationOptions.current()) throw new Error('Verification mode/session changed; result discarded.');
             say(JSON.stringify(status, null, 2));
           } else {
-            const receipt = await verifyWorkspace(workspace, rest === 'quick' ? 'detector-only' : 'full', {
+            const proof = await verifyWorkspace(workspace, rest === 'quick' ? 'detector-only' : 'full', {
               ...verificationOptions, approve,
               // Compare against where this session started, so a commit made mid-task stays in the diff.
               base: sessionBaseline?.generation === expected ? sessionBaseline.snapshot?.head : undefined,
             });
-            if (verificationSession) await saveWorkspaceReceipt(sessions, verificationSession, workspace, receipt, verificationOptions);
+            if (verificationSession) await saveWorkspaceReceipt(sessions, verificationSession, workspace, proof, verificationOptions);
             abort.signal.throwIfAborted();
             if (!verificationOptions.current()) throw new Error('Verification mode/session changed; result discarded.');
-            lastVerification = receipt;
+            lastVerification = proof;
             verificationGeneration = expected;
             say(JSON.stringify(lastVerification, null, 2));
-            if (!rl && !bridge && lastVerification.status !== 'detector-only') process.exitCode = 1;
+            if (!rl && !bridge && lastVerification.status !== 'detector-only') {
+              process.exitCode = 1;
+              receipt?.reasons.add('verification-failed');
+            }
             if (lastVerification.reason === 'full_evidence_unavailable') say('Full verification is blocked: PoW 0.2.0 lacks trusted suite/candidate evidence. No tests were run.');
             else if (lastVerification.reason === 'snapshot_unavailable') say('Use a committed Git repository root within the snapshot limits. No proof command was run.');
             else if (lastVerification.reason === 'runner_unavailable') say('Pinned offline PoW/WSL sandbox unavailable. No host fallback was used.');
@@ -903,6 +1008,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         while (pendingSessionSave) await pendingSessionSave.catch(() => {});
         if (recovery?.stage === 'running') reconciliationRequired = true;
         advanceGeneration(); restoreTaskBaseline(); learn.invalidate(); mode = rest as Mode; say(`Mode: ${mode}`); bridge?.onModeChange?.(mode);
+        if (receipt) receipt.mode = mode;
         recoveryNotice();
       } else if (command === 'learn') {
         if (mode !== 'learn') throw new Error('Enter /mode learn first.');
@@ -938,6 +1044,7 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
         await selectSession(id);
         advanceGeneration(); restoreTaskBaseline(); lastReview = undefined; lastVerification = undefined; verificationGeneration = -1;
         learn.invalidate(true); mode = 'work'; say('Workspace history resumed in Work. Use /mode learn and explicitly /learn resume to restore a lesson.');
+        if (receipt) receipt.mode = mode;
         if (session) showConversation(session);
         recoveryNotice(); bridge?.onModeChange?.(mode);
       } else if (command === 'reconcile') {
@@ -959,7 +1066,11 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
       await subagents.settle();
       for (const agent of subagents.takeNotices()) {
         say(formatSubagent(agent));
-        if (agent.state !== 'completed') process.exitCode = 1;
+        if (agent.state !== 'completed') {
+          process.exitCode = 1;
+          receipt?.reasons.add('subagent-incomplete');
+          if (agent.state === 'waiting' && agent.role === 'worker') receipt?.reasons.add('worker-waiting');
+        }
       }
       return;
     }

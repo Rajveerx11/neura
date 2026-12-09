@@ -16,6 +16,50 @@ neura --cwd C:\path\to\project --prompt "Summarize the project structure" --no-h
 can still run in the sandbox. `--no-history` disables chat persistence, not credential
 writes or local visual artifacts. `neura --help` lists current flags.
 
+### One-shot JSON receipt
+
+```powershell
+neura --prompt "Summarize the project structure" --json --no-history
+```
+
+`--json` requires an explicit `-p` or `--prompt`. Stdout contains one JSON line.
+Read normal CLI output, including the answer, from stderr. The receipt's
+`exitCode` matches the process exit code; the flag does not change exit codes.
+Without `--json`, normal output still goes to stdout.
+
+```json
+{"schema":"neura.prompt-receipt/1","status":"completed","reasons":[],"exitCode":0,"mode":"work","provider":"local","model":"example-model","durationMs":120,"tools":{"started":1,"returned":1,"failed":0,"blocked":0,"byName":{"read":1}},"usage":{"inputTokens":120,"outputTokens":30},"review":"skipped","error":null}
+```
+
+`status` is one of:
+
+- `completed`: the request finished with exit code 0 and no stop reasons.
+- `unfinished`: the request stopped without completion, for example at a limit or a blocked review.
+- `failed`: an exception ended the request.
+- `cancelled`: the request was interrupted.
+
+`reasons` is empty when completed. Otherwise it lists the stop reasons that occurred:
+
+- `action-failed`: a tool call failed.
+- `action-blocked`: a tool call was refused or could not start.
+- `step-limit`: the turn ran out of model steps.
+- `output-limit`: the model reached its output limit.
+- `review-blocked`: review could not clear the change, for example because required fixes remained or the reviewed snapshot became stale.
+- `review-unavailable`: a baseline, candidate snapshot, or reviewer was unavailable.
+- `worker-waiting`: a worker needs a reply.
+- `subagent-incomplete`: a subagent did not finish its assignment.
+- `verification-failed`: a verification or focused regression check failed or could not finish.
+- `error`: an exception ended the request.
+
+`tools.byName` counts requests, including calls that never started. The other
+counters count their named events. `usage` totals the builder's model steps, including
+review repair turns. It is `null` when a step does not report both token counts
+or no builder usage is available. `mode`, `provider`, and `model` are `null`
+when unavailable. `review` is `ready`, `blocked`, `skipped`, `unavailable`, or
+`not-run`. The receipt excludes prompts, answers, tool arguments and results,
+file paths, and file contents. On failure, `error` is a redacted message capped
+at 300 characters. Details stay on stderr. Otherwise, `error` is `null`.
+
 ## Providers
 
 | Provider | Setup |

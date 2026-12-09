@@ -1,5 +1,10 @@
 # Neura status
 
+## One-shot JSON receipt (2026-12-09)
+
+The source CLI supports [`--prompt --json`](USAGE.md#one-shot-json-receipt).
+It reports how a request ended without changing the exit code or granting approval.
+
 ## Automatic visuals (source checkout)
 
 Neura can create offline OpenUI visuals in Learn, Work and YOLO. Learn embeds
