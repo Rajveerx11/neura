@@ -10,7 +10,9 @@ import { redactSensitiveText } from "./redaction.ts";
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const PRIVATE_COMPONENT = /^(?:\.git|\.pi|\.neura|\.claude|\.ssh|\.aws|\.azure|\.config|\.kube|\.docker|node_modules|sessions|approvals|memory|private|secrets)$/i;
-const PRIVATE_FILE = /^(?:memory\.(?:md|json|txt)|(?:auth|codex-auth|models|settings|mcp|keybindings|tokens|credentials|secrets)\.json)$/i;
+const PRIVATE_FILE = /^(?:memory\.(?:md|json|txt)|(?:auth|codex-auth|mcp|tokens|credentials|secrets)\.json)$/i;
+const PROFILE_FILE = /^(?:settings|models|keybindings)\.json$/i;
+const PROFILE_COMPONENT = /^(?:\.pi|\.neura|\.claude|\.codex|\.gemini|\.cursor|\.config|AppData)$/i;
 
 function gitMetadata(cwd: string, args: string[], input?: string): string {
   const executable = resolveExecutable("git", cwd);
@@ -40,8 +42,11 @@ function gitMetadata(cwd: string, args: string[], input?: string): string {
 
 function privatePath(root: string, target: string): boolean {
   const relative = path.relative(root, target);
+  const basename = path.basename(relative);
+  // Include the workspace root: it can sit inside an agent profile.
   return SECRET_PATH.test(`/${relative}`) || relative.split(/[\\/]/).some(part => PRIVATE_COMPONENT.test(part))
-    || PRIVATE_FILE.test(path.basename(relative));
+    || PRIVATE_FILE.test(basename)
+    || (PROFILE_FILE.test(basename) && target.split(path.sep).some(part => PROFILE_COMPONENT.test(part)));
 }
 
 function validateModelPath(requested: string): void {
