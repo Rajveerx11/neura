@@ -91,7 +91,8 @@ const parseCliArgs = (args: string[]) => parseArgs({ args, allowPositionals: tru
 
 // Allow ordinary model IDs (including vendor/name), not URLs, filesystem paths or secret-shaped IDs.
 function receiptModel(model: string): string | null {
-  return /^[\w.@:+-]+(?:\/[\w.@:+-]+)*$/.test(model) && !/^[a-z]:\/|(?:^|\/)\.{1,2}(?:\/|$)/i.test(model) &&
+  return /^[\w.@:+-]+(?:\/[\w.@:+-]+)?$/.test(model) &&
+    !/^[a-z]:|(?:^|\/)\.{1,2}(?:\/|$)|\.(?:gguf|ggml|bin|safetensors|onnx|pt|pth)$/i.test(model) &&
     redactSensitiveText(model, 300) === model ? model : null;
 }
 
@@ -116,9 +117,40 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
     usage: null, review: 'not-run', cancelled: false,
   };
   let errorMessage: string | null = null;
+  const termination = new AbortController();
+  const termExitCode = 128 + os.constants.signals.SIGTERM;
+  let grace: NodeJS.Timeout | undefined;
+  let written = false;
+  const writeReceipt = (force = false) => {
+    if (written) return;
+    written = true;
+    if (termination.signal.aborted) process.exitCode = termExitCode;
+    const exitCode = Number(process.exitCode ?? 0);
+    let status = 'completed';
+    if (receipt.cancelled) status = 'cancelled';
+    else if (errorMessage) status = 'failed';
+    else if (receipt.reasons.size || exitCode !== 0) status = 'unfinished';
+    const line = JSON.stringify({ schema: 'neura.prompt-receipt/1', status,
+      reasons: status === 'completed' ? [] : [...receipt.reasons], exitCode,
+      mode: receipt.mode, provider: receipt.provider, model: receipt.model,
+      durationMs: Math.round(performance.now() - start), tools: receipt.tools, usage: receipt.usage,
+      review: receipt.review, error: errorMessage }) + '\n';
+    if (force) fs.writeSync(stdout.fd, line);
+    else stdout.write(line);
+  };
+  const onTerminate = () => {
+    if (termination.signal.aborted) return;
+    receipt.cancelled = true;
+    // Do not let an abort-insensitive operation hold a CI timeout open indefinitely.
+    grace = setTimeout(() => {
+      try { writeReceipt(true); } finally { process.exit(termExitCode); }
+    }, 5000);
+    termination.abort();
+  };
+  process.on('SIGTERM', onTerminate);
   try {
     if (!parsed) throw parseFailure;
-    await runCli(parsed, bridge, receipt);
+    await runCli(parsed, bridge, receipt, termination.signal);
   } catch (error) {
     receipt.cancelled ||= error instanceof Error && error.name === 'AbortError';
     if (!receipt.cancelled) {
@@ -129,20 +161,13 @@ export async function main(args = process.argv.slice(2), bridge?: CliBridge): Pr
     failure(error instanceof Error ? error.message : 'Neura failed.');
     process.exitCode = 1;
   } finally {
-    const exitCode = Number(process.exitCode ?? 0);
-    let status = 'completed';
-    if (receipt.cancelled) status = 'cancelled';
-    else if (errorMessage) status = 'failed';
-    else if (receipt.reasons.size || exitCode !== 0) status = 'unfinished';
-    stdout.write(JSON.stringify({ schema: 'neura.prompt-receipt/1', status,
-      reasons: status === 'completed' ? [] : [...receipt.reasons], exitCode,
-      mode: receipt.mode, provider: receipt.provider, model: receipt.model,
-      durationMs: Math.round(performance.now() - start), tools: receipt.tools, usage: receipt.usage,
-      review: receipt.review, error: errorMessage }) + '\n');
+    clearTimeout(grace);
+    process.off('SIGTERM', onTerminate);
+    writeReceipt();
   }
 }
 
-async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, bridge?: CliBridge, receipt?: PromptReceipt): Promise<void> {
+async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, bridge?: CliBridge, receipt?: PromptReceipt, termination?: AbortSignal): Promise<void> {
   const output = bridge ? { write: (text: string) => { bridge.write(text); return true; }, isTTY: false, columns: undefined } : process.stdout;
   const stderr = bridge ? output : process.stderr;
   const stdout = receipt ? stderr : output;
@@ -293,6 +318,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     else { interruptedExit = true; inputClosed.abort(); subagents.cancelRunning(); }
   };
   process.on('SIGINT', onInterrupt);
+  termination?.addEventListener('abort', onInterrupt, { once: true });
   rl?.on('SIGINT', onInterrupt);
   rl?.once('close', onClose);
   const learn = createLearnWorkshop(workspace, () => mode === 'learn', warning, Boolean(bridge));
@@ -1063,6 +1089,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     }
     if (bridge) { await bridge.serve({ execute: input, cancel: () => abort?.abort() }); return; }
     if (prompt !== undefined) {
+      if (termination?.aborted) return;
       await input(prompt);
       await subagents.settle();
       // Reading a report consumes its notice, not the subagent's final state.
@@ -1129,7 +1156,10 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     learn.invalidate(true);
     rl?.close();
     try { await releaseSession?.(); }
-    finally { process.off('SIGINT', onInterrupt); }
+    finally {
+      process.off('SIGINT', onInterrupt);
+      termination?.removeEventListener('abort', onInterrupt);
+    }
     if (interactive && interruptedExit && session) {
       const route = session.modelRoute && isDirectGatewayModel(provider.model) ? ` --provider ${provider.provider} --model ${provider.model}` : '';
       const cwd = process.platform === 'win32' ? workspace.replaceAll('\\', '/') : workspace;

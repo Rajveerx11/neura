@@ -36,7 +36,9 @@ Without `--json`, normal output still goes to stdout.
 - `completed`: the request finished with exit code 0 and no stop reasons.
 - `unfinished`: the request stopped without completion, for example at a limit or a blocked review.
 - `failed`: an exception ended the request.
-- `cancelled`: the request was interrupted.
+- `cancelled`: the request was interrupted. When Node receives `SIGTERM`, Neura
+  allows up to 5 seconds for cleanup before writing the receipt and exiting with
+  code `143`. A forced kill, such as Windows `taskkill /F`, bypasses the receipt.
 
 `reasons` is empty when completed. Otherwise it lists the stop reasons that occurred:
 
@@ -55,12 +57,13 @@ Without `--json`, normal output still goes to stdout.
 counters track the corresponding events seen by the CLI.
 `usage` totals the builder's model steps, including review repair turns. It is
 `null` when a step does not report both token counts or no builder usage is
-available. `mode`, `provider`, and `model` are `null` when unavailable.
+available. `mode`, `provider`, and `model` are `null` when unavailable. The
+receipt also omits `model` values that look like local paths or weight filenames.
 `review` is `ready`, `blocked`, `skipped`, or `unavailable`. Without a review
 outcome it is `not-run`. The receipt excludes prompts, answers, tool arguments
-and results, file paths, and file contents. On failure, `error` is a redacted
-message capped at 300 characters. Details stay on stderr. Otherwise, `error`
-is `null`.
+and results, file paths, and file contents. On failure, `error` contains a fixed
+privacy notice, not the original exception. Error details go to stderr. Otherwise,
+`error` is `null`.
 
 ## Providers
 
