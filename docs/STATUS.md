@@ -7,6 +7,17 @@ failed command check clears only when the exact command exits 0 later in the sam
 request, including during review repairs. A denied action or an incomplete
 command still leaves the task unfinished. Failed writes do too.
 
+## One-shot JSON receipt (2026-12-09)
+
+The source CLI supports [`--prompt --json`](USAGE.md#one-shot-json-receipt).
+It reports how a request ended without changing the exit code or granting approval.
+
+## Work project config (2026-12-09)
+
+Work no longer blocks ordinary project config based on the profile filename
+alone. An out-of-repository check verified read hashes, private-path and
+junction denials, and content redaction. No in-repository runtime test was added.
+
 ## Automatic visuals (source checkout)
 
 Neura can create offline OpenUI visuals in Learn, Work and YOLO. Learn embeds

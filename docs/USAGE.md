@@ -16,6 +16,57 @@ neura --cwd C:\path\to\project --prompt "Summarize the project structure" --no-h
 can still run in the sandbox. `--no-history` disables chat persistence, not credential
 writes or local visual artifacts. `neura --help` lists current flags.
 
+### One-shot JSON receipt
+
+```powershell
+neura --prompt "Summarize the project structure" --json --no-history
+```
+
+`--json` requires an explicit `-p` or `--prompt`. Stdout contains one JSON line.
+Read normal CLI output, including the answer, from stderr. The receipt's
+`exitCode` matches the process exit code; the flag does not change exit codes.
+Without `--json`, normal output still goes to stdout.
+
+```json
+{"schema":"neura.prompt-receipt/1","status":"completed","reasons":[],"exitCode":0,"mode":"work","provider":"local","model":"example-model","durationMs":120,"tools":{"started":1,"returned":1,"failed":0,"blocked":0,"byName":{"read":1}},"usage":{"inputTokens":120,"outputTokens":30},"review":"skipped","error":null}
+```
+
+`status` is one of:
+
+- `completed`: the request finished with exit code 0 and no stop reasons.
+- `unfinished`: the request stopped without completion, for example at a limit or a blocked review.
+- `failed`: an exception ended the request.
+- `cancelled`: the request was interrupted. When Node receives `SIGTERM`, Neura
+  allows up to 5 seconds for cleanup before writing the receipt and exiting with
+  code `143`. A forced kill, such as Windows `taskkill /F`, bypasses the receipt.
+
+`reasons` is empty when completed. Otherwise it lists the stop reasons that occurred:
+
+- `action-failed`: an effectful or delegated tool call failed.
+- `action-blocked`: an effectful or delegated tool call was refused or could not start.
+- `check-failed`: a Work command exited nonzero and did not pass on an exact rerun in the same request.
+- `step-limit`: the turn ran out of model steps.
+- `output-limit`: the model reached its output limit.
+- `review-blocked`: review could not clear the change, for example because required fixes remained or the reviewed snapshot became stale.
+- `review-unavailable`: a baseline, candidate snapshot, or reviewer was unavailable.
+- `worker-waiting`: a worker needs a reply.
+- `subagent-incomplete`: a subagent did not finish its assignment.
+- `verification-failed`: a verification or focused regression check failed or could not finish.
+- `error`: an exception ended the request.
+
+`tools.byName` counts requests, including calls that never started. The other
+counters track the corresponding events seen by the CLI. A failed command check
+still counts in `tools.failed` even if a later rerun passes.
+`usage` totals the builder's model steps, including review repair turns. It is
+`null` when a step does not report both token counts or no builder usage is
+available. `mode`, `provider`, and `model` are `null` when unavailable. The
+receipt also omits `model` values that look like local paths or weight filenames.
+`review` is `ready`, `blocked`, `skipped`, or `unavailable`. Without a review
+outcome it is `not-run`. The receipt excludes prompts, answers, tool arguments
+and results, file paths, and file contents. On failure, `error` contains a fixed
+privacy notice, not the original exception. Error details go to stderr. Otherwise,
+`error` is `null`.
+
 ## Providers
 
 | Provider | Setup |

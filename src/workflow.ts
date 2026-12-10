@@ -7,7 +7,7 @@ export const MAX_REVIEW_ROUNDS = 3;
 export const WORKFLOW_INSTRUCTIONS = `Engineering workflow: assess the task before editing. For a bug, first reproduce the failing behavior through the real user path, then edit, then re-run that same path to show it now passes. For risky changes (auth, credentials, permissions, sandbox, migrations, dependencies, CI, installers) investigate the surrounding code first. Run the relevant tests and typecheck with work_exec and report concrete evidence (command and result). An independent reviewer will check the result after your turn; never claim the work is reviewed, verified or approved yourself.`;
 
 export type WorkflowState = 'skipped' | 'ready' | 'blocked';
-export type WorkflowOutcome = { state: WorkflowState; rounds: number; receipt?: ReviewReceipt; reason: string };
+export type WorkflowOutcome = { state: WorkflowState; rounds: number; receipt?: ReviewReceipt; reason: string; unavailable?: true };
 export type WorkflowDeps = {
   capture: (workspace: string, signal?: AbortSignal) => Promise<TreeSnapshot | null>;
   review: (input: ReviewInput) => Promise<ReviewReceipt>;
@@ -53,14 +53,15 @@ export async function runReviewLoop(args: WorkflowArgs, deps: WorkflowDeps): Pro
       : state === 'blocked' ? `BLOCKED: ${reason}` : `Review skipped: ${reason}`, state);
     return { state, rounds, receipt, reason };
   };
+  const unavailable = (reason: string): WorkflowOutcome => ({ ...finish('blocked', reason), unavailable: true });
   const fenced = () => !deps.current() || args.signal?.aborted;
   const aborted = 'review aborted because the session, mode or request changed.';
-  if (!args.baseline) return finish('blocked', 'no workspace baseline (Git repository with a commit required); changes were not reviewed.');
+  if (!args.baseline) return unavailable('no workspace baseline (Git repository with a commit required); changes were not reviewed.');
   for (;;) {
     if (fenced()) return finish('blocked', aborted);
     const candidate = await deps.capture(args.workspace, args.signal);
     if (fenced()) return finish('blocked', aborted);
-    if (!candidate) return finish('blocked', 'candidate snapshot unavailable; changes were not reviewed.');
+    if (!candidate) return unavailable('candidate snapshot unavailable; changes were not reviewed.');
     const changed = changedFiles(args.baseline, candidate);
     // A chat turn that changed nothing needs no review line; an explicit /review still says so.
     if (!changed.length) return repairFailed ? finish('blocked', repairFailure) : finish('skipped', 'no workspace changes.', !args.manual);
@@ -70,7 +71,7 @@ export async function runReviewLoop(args: WorkflowArgs, deps: WorkflowDeps): Pro
     deps.report(`Review round ${rounds}/${maxRounds}: ${changed.length} changed file(s), risk ${risk.level}${risk.reasons.length ? ` (${risk.reasons.join('; ')})` : ''}.`);
     receipt = await deps.review({ workspace: args.workspace, task, baseline: args.baseline, reviewer: args.reviewer, builder: args.builder, signal: args.signal, current: deps.current });
     if (fenced()) return finish('blocked', aborted);
-    if (receipt.status === 'unavailable') return finish('blocked', `reviewer unavailable: ${clip(receipt.reason ?? 'no reason given', 300)}`);
+    if (receipt.status === 'unavailable') return unavailable(`reviewer unavailable: ${clip(receipt.reason ?? 'no reason given', 300)}`);
     // A receipt binds only the code it reviewed; never let it vouch for a different candidate.
     if (receipt.status === 'stale' || receipt.fingerprint !== candidate.fingerprint) return finish('blocked', 'workspace changed during review; the review is stale. Run /review again.');
     if (receipt.status !== 'clean' && receipt.status !== 'findings') return finish('blocked', 'reviewer returned an unknown status.');
