@@ -24,8 +24,8 @@ export type ToolResult = {
   display?: string;
   /** Context that should never be printed as a fallback answer. */
   modelOnly?: true;
-  /** The tool completed with a failure result that the model should still receive. */
-  failed?: true;
+  /** Show a failed tool result without withholding it from the model. A check may pass on rerun. */
+  failed?: true | "check";
 };
 
 export type ToolDefinition = {
@@ -36,7 +36,7 @@ export type ToolDefinition = {
 };
 
 /** `detail` (what the call targets) and `reason` (why it failed) are redacted, display-only text. Never sent to the model. */
-export type ToolEvent = { toolName: string; phase: "requested" | "started" | "returned" | "failed" | "blocked" | "cancelled"; detail?: string; reason?: string };
+export type ToolEvent = { toolName: string; phase: "requested" | "started" | "returned" | "failed" | "blocked" | "cancelled"; detail?: string; reason?: string; checkFailed?: true };
 /** `contextTokens`: the last request's input plus output, i.e. the conversation size the next request starts from. */
 export type TurnUsage = { inputTokens: number; outputTokens: number; contextTokens?: number };
 export type TurnLimit = "step-limit" | "output-limit";
@@ -144,7 +144,7 @@ function validToolResult(result: ToolResult): boolean {
   return !!result && Array.isArray(result.content) && Array.from(result.content).every(part => part && (
     part.type === "text" ? typeof part.text === "string" : part.type === "image" && typeof part.mimeType === "string" && typeof part.data === "string"
   )) && (result.terminate === undefined || typeof result.terminate === "boolean") && (result.display === undefined || typeof result.display === "string")
-    && (result.modelOnly === undefined || result.modelOnly === true) && (result.failed === undefined || result.failed === true);
+    && (result.modelOnly === undefined || result.modelOnly === true) && (result.failed === undefined || result.failed === true || result.failed === "check");
 }
 
 /** A tool's own refusal. Its message reaches the model; any other thrown error stays generic. */
@@ -156,9 +156,7 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
   let terminated = false;
   let closed = false;
   let reportingFailed = false;
-  let actionFailed = false;
   const report = (event: ToolEvent, invocationId?: string): boolean => {
-    actionFailed ||= event.phase === "failed" || event.phase === "blocked" || event.phase === "cancelled";
     try {
       observe(() => onToolEvent?.(event, invocationId));
       return true;
@@ -182,8 +180,8 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
         report({ toolName: definition.name, phase: "requested" }, invocationId);
         const pending = queue.then(async () => {
           const detail = toolDetail(input);
-          const emit = (phase: ToolEvent["phase"], reason?: string) =>
-            report({ toolName: definition.name, phase, ...(detail ? { detail } : {}), ...(reason ? { reason } : {}) }, invocationId);
+          const emit = (phase: ToolEvent["phase"], reason?: string, checkFailed = false) =>
+            report({ toolName: definition.name, phase, ...(detail ? { detail } : {}), ...(reason ? { reason } : {}), ...(checkFailed ? { checkFailed: true } : {}) }, invocationId);
           if (signal?.aborted) { emit("cancelled"); signal.throwIfAborted(); }
           if (closed || terminated || !current()) { emit("blocked", "Turn closed."); return feedback("Turn closed; no further actions allowed."); }
           // The effect boundary validates every input itself; nothing upstream is trusted to have done it.
@@ -218,7 +216,7 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
           // Record effect/termination state before any fallible post-action notification.
           if (result.terminate) terminated = true;
           results.push(result);
-          if (failed || result.failed) emit("failed", failureReason(result));
+          if (failed || result.failed) emit("failed", failureReason(result), result.failed === "check");
           else emit("returned");
           return result;
         });
@@ -227,7 +225,7 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
       },
     };
   }
-  return { tools, declarations, results, report, actionFailed: () => actionFailed, reportingFailed: () => reportingFailed, isTerminated: () => terminated, close: () => { closed = true; } };
+  return { tools, declarations, results, report, reportingFailed: () => reportingFailed, isTerminated: () => terminated, close: () => { closed = true; } };
 }
 
 /** Provider options travel with a history part. The retired framework's private namespace is dropped. */
@@ -294,7 +292,7 @@ const count = (value: unknown): value is number => Number.isSafeInteger(value) &
 const answerText = (parts: { type: string; text?: string; providerMetadata?: { openai?: { phase?: string } } }[]) =>
   parts.filter(part => part.type === "text" && part.providerMetadata?.openai?.phase !== "commentary").map(part => part.text).join("");
 
-export async function runTurn({ model, messages, instructions, tools, signal, current = () => true, onText, onReasoning, onToolEvent, hideToolText, maxSteps = DEFAULT_TURN_STEPS, requestTimeoutMs = MODEL_REQUEST_TIMEOUT_MS }: RunTurnOptions): Promise<{ text: string; messages: any[]; stopReason: "finished" | TurnLimit; actionFailed: boolean; usage?: TurnUsage }> {
+export async function runTurn({ model, messages, instructions, tools, signal, current = () => true, onText, onReasoning, onToolEvent, hideToolText, maxSteps = DEFAULT_TURN_STEPS, requestTimeoutMs = MODEL_REQUEST_TIMEOUT_MS }: RunTurnOptions): Promise<{ text: string; messages: any[]; stopReason: "finished" | TurnLimit; usage?: TurnUsage }> {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new Error("Invalid turn step limit");
   if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > MODEL_REQUEST_TIMEOUT_MS) throw new Error("Invalid model request timeout");
@@ -424,7 +422,7 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
         return part;
       }) };
     });
-    return { text, messages: [...safeHistory, ...history], stopReason, actionFailed: turn.actionFailed(), ...(usage ? { usage } : {}) };
+    return { text, messages: [...safeHistory, ...history], stopReason, ...(usage ? { usage } : {}) };
   } finally {
     turn.close();
   }

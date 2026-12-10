@@ -1,5 +1,12 @@
 # Neura status
 
+## Task failure reporting (2026-12-10)
+
+A failed lookup no longer makes an otherwise successful turn exit 1. In Work, a
+failed command check clears only when the exact command exits 0 later in the same
+request, including during review repairs. A denied action or an incomplete
+command still leaves the task unfinished. Failed writes do too.
+
 ## Automatic visuals (source checkout)
 
 Neura can create offline OpenUI visuals in Learn, Work and YOLO. Learn embeds

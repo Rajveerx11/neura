@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A failed lookup no longer fails the turn on its own. In Work, a failed command check clears when the exact command passes later in the same request.
+
 ### Offline OpenUI visuals
 
 Neura can add a visual when it makes an explanation clearer. Learn shows it on
