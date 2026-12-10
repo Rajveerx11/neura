@@ -42,8 +42,9 @@ Without `--json`, normal output still goes to stdout.
 
 `reasons` is empty when completed. Otherwise it lists the stop reasons that occurred:
 
-- `action-failed`: a tool call failed.
-- `action-blocked`: a tool call was refused or could not start.
+- `action-failed`: an effectful or delegated tool call failed.
+- `action-blocked`: an effectful or delegated tool call was refused or could not start.
+- `check-failed`: a Work command exited nonzero and did not pass on an exact rerun in the same request.
 - `step-limit`: the turn ran out of model steps.
 - `output-limit`: the model reached its output limit.
 - `review-blocked`: review could not clear the change, for example because required fixes remained or the reviewed snapshot became stale.
@@ -54,7 +55,8 @@ Without `--json`, normal output still goes to stdout.
 - `error`: an exception ended the request.
 
 `tools.byName` counts requests, including calls that never started. The other
-counters track the corresponding events seen by the CLI.
+counters track the corresponding events seen by the CLI. A failed command check
+still counts in `tools.failed` even if a later rerun passes.
 `usage` totals the builder's model steps, including review repair turns. It is
 `null` when a step does not report both token counts or no builder usage is
 available. `mode`, `provider`, and `model` are `null` when unavailable. The

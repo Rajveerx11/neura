@@ -71,7 +71,7 @@ export type CliBridge = {
 };
 
 type PromptReason = 'action-failed' | 'action-blocked' | TurnLimit | 'review-blocked' | 'review-unavailable' |
-  'worker-waiting' | 'subagent-incomplete' | 'verification-failed' | 'error';
+  'worker-waiting' | 'subagent-incomplete' | 'verification-failed' | 'check-failed' | 'error';
 type PromptReceipt = {
   mode: Mode | null;
   provider: ProviderConfig['provider'] | null;
@@ -487,7 +487,9 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         }
       } finally { abort = undefined; }
     }
-    async function turn(text: string, learnerInput = text, reviewTurn = true, selectedSkill?: InstalledSkill, delegation?: SubagentRequest) {
+    async function turn(text: string, learnerInput = text, fixCommands?: Set<string>, selectedSkill?: InstalledSkill, delegation?: SubagentRequest) {
+      const reviewTurn = !fixCommands;
+      const failingCommands = fixCommands ?? new Set<string>();
       if (!text.trim() || text.length > 32000) throw new Error('Task must contain 1-32000 characters.');
       if (reconciliationRequired) throw new Error('Task outcome needs reconciliation. Inspect effects and use /reconcile, or /new for a separate task. No task was replayed.');
       const resumingTask = Boolean(recovery && recovery.stage !== 'completed');
@@ -551,7 +553,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
             await persistRecovery({ ...recovery, failedChecks }, expected);
           }) : undefined;
         const workspaceTools = mode === 'yolo' ? createYoloTools(workspace, () => mode, () => generation)
-          : createWorkspaceTools(workspace, () => mode, () => generation, approve, { regressions });
+          : createWorkspaceTools(workspace, () => mode, () => generation, approve, { regressions, failingCommands });
         const tools = [...workspaceTools, ...(mode === 'learn' ? learn.tools() : reviewTurn && !delegation
           ? [visualTool(workspace, mode, () => generation === expected, Boolean(bridge))] : [])];
         if (skills.tool) tools.push(skills.tool);
@@ -610,21 +612,30 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         let answerVisible = false;
         let mutationAttempted = false;
         let failedEffect = false;
+        let subagentFailed = false;
         const toolStarted = new Map<string | undefined, number>();
-        const recordEffect = (event: ToolEvent) => {
+        const recordEffect = (event: ToolEvent, child?: string) => {
+          const failed = event.phase === 'failed' || event.phase === 'blocked' || (!child && event.phase === 'cancelled');
+          if (SUBAGENT_TOOLS.has(event.toolName)) {
+            subagentFailed ||= failed;
+            return failed;
+          }
+          if (event.checkFailed) return false; // Work tracks these until the request and its repair turns finish.
+          // Lookup and other non-effect failures inform the model without failing the task.
           if (event.toolName === 'unknown' || event.toolName === SKILL_TOOL || event.toolName === 'ask_question' || event.toolName === 'save_lesson' || event.toolName === VISUAL_TOOL ||
-              READ_ONLY_TOOLS.has(event.toolName) || SUBAGENT_TOOLS.has(event.toolName)) return;
+              READ_ONLY_TOOLS.has(event.toolName)) return false;
           if (event.phase === 'started') mutationAttempted = true;
-          if (event.phase === 'failed' || event.phase === 'blocked') failedEffect = true;
+          failedEffect ||= failed;
+          return failed;
         };
         const showTool = (event: ToolEvent, invocationId?: string, child?: string) => {
-          recordEffect(event);
+          const failedAction = recordEffect(event, child);
           if (receipt) {
             const { phase, toolName } = event;
             if (phase === 'requested') receipt.tools.byName[toolName] = (receipt.tools.byName[toolName] ?? 0) + 1;
             else if (phase !== 'cancelled') receipt.tools[phase]++;
-            if (phase === 'failed') receipt.reasons.add('action-failed');
-            if (phase === 'blocked') receipt.reasons.add('action-blocked');
+            if (failedAction && phase === 'failed') receipt.reasons.add('action-failed');
+            if (failedAction && phase === 'blocked') receipt.reasons.add('action-blocked');
           }
           const toolName = child ? `${child}: ${event.toolName}` : event.toolName;
           bridge?.onToolEvent?.({ ...event, toolName }, invocationId);
@@ -678,21 +689,20 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         let outcome: Awaited<ReturnType<typeof runTurn>>;
         if (delegation) {
           let report: string;
-          let actionFailed: boolean;
           try {
             const result = await subagents.request(delegation, subagentScope, abort.signal);
             report = formatSubagent(result);
-            actionFailed = !['completed', 'running'].includes(result.state);
-            if (actionFailed && !(result.role === 'worker' && result.state === 'waiting')) receipt?.reasons.add('subagent-incomplete');
+            subagentFailed = !['completed', 'running'].includes(result.state);
+            if (subagentFailed && !(result.role === 'worker' && result.state === 'waiting')) receipt?.reasons.add('subagent-incomplete');
           } catch (error) {
             if (!(error instanceof ToolFeedbackError)) throw error;
             report = error.message;
-            actionFailed = true;
+            subagentFailed = true;
             receipt?.reasons.add('action-failed');
           }
           abort.signal.throwIfAborted();
           turnOptions.onText?.(report);
-          outcome = { text: report, messages: memory, stopReason: 'finished', actionFailed };
+          outcome = { text: report, messages: memory, stopReason: 'finished' };
         } else outcome = await runTurn(turnOptions);
         endLine();
         const stopped = outcome.stopReason !== 'finished';
@@ -703,7 +713,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           receipt?.reasons.add('verification-failed');
           say('A focused regression check still failed or could not finish.');
         }
-        let actionFailed = outcome.actionFailed || failedEffect;
+        let actionFailed = subagentFailed || failedEffect;
         if (interactive && !answerVisible && !stopped) say('Turn ended without answer text. Review tool outcomes above.');
         if (generation !== expected || abort.signal.aborted) throw new Error('Session changed or turn cancelled; result discarded.');
         // Guidance and raw skill results expire at the end of the turn.
@@ -743,7 +753,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           fixStopped = true;
           say(`Worker ${waitingWorker} needs a reply. Use /subagent wait ${waitingWorker} to read its question.`);
         } else if (review && baseline) {
-          if (!await workflow(text, baseline, false)) actionFailed = true;
+          if (!await workflow(text, baseline, false, failingCommands)) actionFailed = true;
         }
         else if (review && (mutationAttempted || resumingTask)) {
           recordReview('unavailable');
@@ -752,6 +762,11 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
             baselineWarned = true; // once per session; plain chat stays answer-only
             stdout.write(terminal().feedback('Review unavailable: no workspace baseline (needs a committed Git repository within snapshot limits), so changes here are not reviewed. /workflow off hides this note.') + '\n');
           }
+        }
+        if (owned && failingCommands.size) {
+          actionFailed = true;
+          receipt?.reasons.add('check-failed');
+          if (!stopped && !failedEffect) say('Task unfinished: a Work command failed and did not pass on rerun.');
         }
         if (taskStarted && owned) {
           abort.signal.throwIfAborted();
@@ -784,7 +799,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
       if (state === 'unavailable') receipt.reasons.add('review-unavailable');
       if (state === 'blocked') receipt.reasons.add('review-blocked');
     }
-    async function workflow(task: string, baseline: TreeSnapshot | null, manual: boolean) {
+    async function workflow(task: string, baseline: TreeSnapshot | null, manual: boolean, failingCommands = new Set<string>()) {
       const expected = generation;
       fixStopped = false;
       const current = baseline ? await captureWorktree(workspace, { signal: abort?.signal }) : null;
@@ -801,9 +816,9 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           return baseline && snapshot?.head !== baseline.head ? null : snapshot;
         },
         review: input => reviewCandidate(input), assessRisk,
-        fixTurn: prompt => turn(prompt, prompt, false),
+        fixTurn: prompt => turn(prompt, prompt, failingCommands),
         current: () => generation === expected && mode === 'work',
-        report: line => say(line),
+        report: (line, state) => { if (state !== 'ready' || !failingCommands.size) say(line); },
       });
       recordReview(outcome.unavailable ? 'unavailable' : outcome.state);
       if (outcome.state === 'blocked') fixStopped = true;
@@ -861,7 +876,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         const skill = installedSkills.find(entry => entry.name === name);
         if (!skill) throw new Error('Installed skill not found. Type $ to list available skills.');
         if (!task.trim()) throw new Error(`Use $${skill.name} TASK to apply this skill.`);
-        await turn(text, task, true, skill);
+        await turn(text, task, undefined, skill);
         return true;
       }
       if (!text.startsWith('/')) { await turn(text); return true; }
@@ -933,10 +948,10 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         } else if (action === 'message') {
           const match = /^(\S+)\s+([\s\S]+)$/.exec(detail);
           if (!match) throw new Error('Use /subagent message NAME TEXT.');
-          await turn(text, text, true, undefined, { name: match[1], message: match[2] });
+          await turn(text, text, undefined, undefined, { name: match[1], message: match[2] });
         } else {
           if (!Object.hasOwn(subagents.roles(), action) || !detail.trim()) throw new Error('Use /subagent ROLE TASK, list, wait NAME, message NAME TEXT or cancel NAME.');
-          await turn(text, text, true, undefined, { role: action, task: detail });
+          await turn(text, text, undefined, undefined, { role: action, task: detail });
         }
       } else if (command === 'schedule' || command === 'loop') {
         if (!interactive || mode !== 'work') throw new Error('Schedules require an interactive Work terminal.');

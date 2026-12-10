@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A failed lookup no longer fails the turn on its own. In Work, a failed command check clears when the exact command passes later in the same request.
 - `--prompt --json` writes a [one-line run receipt](USAGE.md#one-shot-json-receipt)
   to stdout. Human-readable output moves to stderr; exit codes stay the same.
 - Work can read ordinary project `settings.json`, `models.json`, and

@@ -14,7 +14,7 @@ export type WorkflowDeps = {
   assessRisk: (changed: string[]) => Risk;
   fixTurn: (prompt: string) => Promise<boolean | void>;
   current: () => boolean;
-  report: (line: string) => void;
+  report: (line: string, state?: WorkflowState) => void;
 };
 export type WorkflowArgs = {
   workspace: string; task: string; baseline: TreeSnapshot | null;
@@ -50,7 +50,7 @@ export async function runReviewLoop(args: WorkflowArgs, deps: WorkflowDeps): Pro
   let task = args.task;
   const finish = (state: WorkflowState, reason: string, quiet = false): WorkflowOutcome => {
     if (!quiet) deps.report(state === 'ready' ? `READY FOR YOUR APPROVAL: ${reason} Nothing was committed, pushed or merged.`
-      : state === 'blocked' ? `BLOCKED: ${reason}` : `Review skipped: ${reason}`);
+      : state === 'blocked' ? `BLOCKED: ${reason}` : `Review skipped: ${reason}`, state);
     return { state, rounds, receipt, reason };
   };
   const unavailable = (reason: string): WorkflowOutcome => ({ ...finish('blocked', reason), unavailable: true });
