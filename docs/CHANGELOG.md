@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Work can read ordinary project `settings.json`, `models.json`, and
+  `keybindings.json` files. Existing write rules still apply. Agent-profile
+  copies remain private.
+
 ### Offline OpenUI visuals
 
 Neura can add a visual when it makes an explanation clearer. Learn shows it on
