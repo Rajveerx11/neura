@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `--prompt --json` writes a [one-line run receipt](USAGE.md#one-shot-json-receipt)
+  to stdout. Human-readable output moves to stderr; exit codes stay the same.
 - Work can read ordinary project `settings.json`, `models.json`, and
   `keybindings.json` files. Existing write rules still apply. Agent-profile
   copies remain private.
