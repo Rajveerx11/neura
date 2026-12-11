@@ -66,6 +66,8 @@ session. Tool outputs and reasoning are excluded from excerpts.
 Test policy, 2026-11-17: repository test sources, fixtures and test-only runners
 were removed at the owner request. CI checks repository policy, source types,
 dependencies and documentation. Runtime regression tests are unavailable.
+Private live evals and account-free checks live in a separate repository; see
+[private runtime evals](VERIFICATION.md#private-runtime-evals).
 Earlier test evidence below belongs to its recorded revision. See [verification](VERIFICATION.md).
 
 Current setup and use: [quick start](../README.md), [usage](USAGE.md) and
