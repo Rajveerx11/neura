@@ -42,6 +42,13 @@
 - New runtime dependencies require an exact pin, source review, documentation, and tests.
 - Security-boundary changes require positive and negative regression tests.
 
+## Task runner
+
+- Use the `justfile` recipes instead of hand-written commands. Run `just` to list them.
+- Run `just check` before reporting a change as done. It runs the required checks below.
+- `just setup` installs both lockfiles as CI does. `just ci` mirrors the portable CI job.
+- `install-dev` and `clean` ask for confirmation. Run them only when the user asks.
+
 ## Required checks
 
 ```powershell
