@@ -7,7 +7,12 @@ Development/testing remains limited to synthetic, non-sensitive data while the
 
 ## Setup
 
-Use native Windows, PowerShell, Git and Node `24.15+` with npm. CI uses Node
+For portable development on Linux, run `nvm install` from this directory if
+needed, then `just doctor`, `just setup` in a fresh checkout and `just check`.
+The recipes prefer the NVM installation pinned in `.nvmrc`. These checks do
+not certify command isolation or an unattended proof run.
+
+For the Windows harness use PowerShell, Git and Node `24.15+` with npm. CI uses Node
 `24.16.0`. Recorded local tests used `24.19.0`. Learn's first store creation
 requires native Windows. Install both exact locked graphs without lifecycle scripts:
 

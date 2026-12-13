@@ -5,6 +5,10 @@
 
 set windows-shell := ["powershell.exe", "-NoLogo", "-NoProfile", "-Command"]
 
+# Prefer the CI version for these recipes only. Leave other terminals and agents alone.
+node_bin := env("NVM_DIR", home_directory() / ".nvm") / "versions/node/v" + trim(read(justfile_directory() / ".nvmrc")) + "/bin"
+export PATH := if os_family() == "windows" { env("PATH") } else if path_exists(node_bin / "node") == "true" { node_bin + ":" + env("PATH") } else { env("PATH") }
+
 # PowerShell host: Windows PowerShell on Windows, pwsh elsewhere.
 ps := if os_family() == "windows" { "powershell -NoProfile -NonInteractive -File" } else { "pwsh -NoProfile -NonInteractive -File" }
 

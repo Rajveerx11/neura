@@ -44,6 +44,13 @@
 
 ## Task runner
 
+- For Linux development use the Node version in `.nvmrc`. Run `just doctor`
+  and check the version before interpreting CI results. Only the portable
+  checks apply on Linux. Run the Windows harness in Windows CI.
+- Before editing, compare HEAD to the live upstream ref and inspect local changes.
+  Never reset an active checkout. Use a separate clone for sandbox commands
+  because the sandbox refuses Git worktree pointer files.
+
 - Use the `justfile` recipes instead of hand-written commands. Run `just` to list them.
 - Run `just check` before reporting a change as done. It runs the required checks below.
 - `just setup` installs both lockfiles as CI does. `just ci` mirrors the portable CI job.
@@ -51,9 +58,9 @@
 
 ## Required checks
 
-```powershell
-node scripts\verify-harness.mjs
-node scripts\check-docs.mjs
+```sh
+node scripts/verify-harness.mjs
+node scripts/check-docs.mjs
 git diff --check
 ```
 
