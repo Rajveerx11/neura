@@ -1,5 +1,32 @@
 # Neura status
 
+## Smart routing (2026-12-19, source only)
+
+[Smart routing](USAGE.md#smart-routing) layers over Work and YOLO. It is not a
+fifth mode and does not change permissions. Before each interactive task it runs
+the SmartModelRouter `rules-9` advisor offline, then waits for your choice. Only
+an explicit choice switches models, and a switch starts a new chat. Only the core
+is vendored in `src/smart/`, from commit `d938039`. Its Pi, Codex app-server and
+Claude adapters, its CLI and its SQLite feedback history are not.
+
+Evidence, gathered outside the repository: 22 of the router's own tests passed
+against the vendored copy. The other two cover the standalone CLI and feedback
+history, which were not vendored. Nine adapter checks passed covering profiles,
+fail-closed profile files, inclusion answers, routing, abstention, images,
+follow-ups, context limits and prompt echo. Typecheck passed. Interactive
+end-to-end runs in a real terminal used a local stand-in for the ChatGPT models and
+responses endpoints, with throwaway credentials and workspace. They covered
+enabling, subset and invalid confirmations, accepting, numbered choice, keep, cancel,
+Ctrl+C, clarification, abstention, review and high-risk flags, follow-ups, stale-model
+recheck, YOLO, the Learn pause, provider pause, logout, `--no-history`, invalid
+profile files and 40-column layout. The log of model requests confirmed each choice.
+A live run on the owner's subscription followed on Linux, in disposable workspaces.
+The catalog listed nine models with image input and context sizes. Smart offered the
+four profiled ones and left five unprofiled IDs out. Live turns covered a routine task
+on `gpt-6-luna`, a follow-up that kept that chat, a switch to `gpt-6.3-astra` for a
+diagnosis, a file write under Work and `/resume` to the earlier chat. Image carry-over
+remains untested because image paste works only on Windows.
+
 ## Task failure reporting (2026-12-10)
 
 A failed lookup no longer makes an otherwise successful turn exit 1. In Work, a

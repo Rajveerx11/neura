@@ -338,7 +338,7 @@ async function codexFetch(url: Parameters<typeof fetch>[0], init?: RequestInit):
 }
 
 /** `contextWindow`: tokens the conversation can fill, as the provider's catalog publishes it. Absent when unpublished. */
-export type SubscriptionModel = { id: string; contextWindow?: number };
+export type SubscriptionModel = { id: string; contextWindow?: number; image?: boolean };
 const windowSize = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 1e9 ? value as number : undefined;
 
 /** Explicit metadata discovery only; never import catalog instructions, policies or tools. */
@@ -364,14 +364,17 @@ export async function listCodexModels({ signal, baseURL }: { signal?: AbortSigna
   catch { signal?.throwIfAborted(); throw new Error("Subscription model catalog was invalid, oversized or stalled; raw details withheld"); }
   const models = (payload as { models?: unknown } | null)?.models;
   if (!Array.isArray(models) || models.length > 256) throw new Error("Subscription model catalog has an invalid shape; raw details withheld");
-  const choices = new Map<string, { priority: number; contextWindow?: number }>();
+  const choices = new Map<string, { priority: number; contextWindow?: number; image?: boolean }>();
   for (const [index, model] of models.entries()) {
     if (!model || typeof model !== "object" || model.visibility !== "list" || typeof model.slug !== "string" || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/.test(model.slug)) continue;
     if (redactSensitiveText(model.slug, 256) !== model.slug) continue;
     // `context_window` is what Codex itself budgets against; `max_context_window` is a configurable ceiling, not the default.
-    if (!choices.has(model.slug)) choices.set(model.slug, { priority: Number.isSafeInteger(model.priority) ? model.priority : index, contextWindow: windowSize(model.context_window) });
+    // Image input is known only when the catalog lists modalities; Smart treats a missing list as unsupported.
+    const image = Array.isArray(model.input_modalities) ? model.input_modalities.includes("image") : undefined;
+    if (!choices.has(model.slug)) choices.set(model.slug, { priority: Number.isSafeInteger(model.priority) ? model.priority : index, contextWindow: windowSize(model.context_window), image });
   }
-  const result = [...choices].sort((a, b) => a[1].priority - b[1].priority).map(([id, { contextWindow }]) => contextWindow ? { id, contextWindow } : { id });
+  const result = [...choices].sort((a, b) => a[1].priority - b[1].priority)
+    .map(([id, { contextWindow, image }]): SubscriptionModel => ({ id, ...(contextWindow ? { contextWindow } : {}), ...(image === undefined ? {} : { image }) }));
   if (!result.length) throw new Error("The subscription catalog advertised no picker-visible models; no default was guessed");
   return result;
 }

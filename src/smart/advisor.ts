@@ -1,0 +1,109 @@
+// Neura host adapter for the vendored SmartModelRouter core. Advisory only:
+// it never selects a model, submits a task or grants an approval by itself.
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { z } from 'zod';
+import { levels } from './contract.ts';
+import { recommend, type Request, type State } from './router.ts';
+
+export type Level = State['level'];
+export type SmartState = State;
+export type SmartCandidate = { id: string; level: Level; contextWindow?: number; image?: boolean };
+export type SmartResult = ReturnType<typeof recommend>;
+
+const PROVIDER = 'openai-codex';
+const MODEL_ID = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/;
+const MAX_PROFILE_BYTES = 64 * 1024;
+// Room for Neura's instructions, tool schemas and the reply on top of the task itself.
+const RESERVED_TOKENS = 16_384;
+
+// Provisional task profiles copied from SmartModelRouter src/live.ts. Exact IDs only;
+// a level is never inferred from a model name. They are not provider entitlements.
+const BUILT_IN_PROFILES: Record<string, Level> = {
+  'gpt-6-luna': 'routine', 'gpt-6.1-sol': 'standard', 'gpt-6.2-sol': 'standard', 'gpt-6.3-astra': 'complex',
+};
+
+const profileFile = z.strictObject({
+  version: z.literal(1),
+  models: z.record(z.string().regex(MODEL_ID), z.enum(levels)).refine(models => Object.keys(models).length <= 256),
+});
+
+/**
+ * Trusted local profiles. `NEURA_HOME/smart-profiles.json`, when present, replaces the
+ * built-in table so the owner can match the IDs their catalog really lists.
+ */
+export async function loadSmartProfiles(home: string): Promise<{ profiles: Map<string, Level>; source: 'built-in' | 'file' }> {
+  const file = path.join(home, 'smart-profiles.json');
+  let raw: string;
+  try {
+    const handle = await fs.open(file, 'r');
+    try {
+      if ((await handle.stat()).size > MAX_PROFILE_BYTES) throw new Error('smart-profiles.json is larger than 64 KiB; Smart stays off.');
+      raw = await handle.readFile('utf8');
+    } finally { await handle.close(); }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') return { profiles: new Map(Object.entries(BUILT_IN_PROFILES)), source: 'built-in' };
+    throw error instanceof Error && error.message.startsWith('smart-profiles') ? error : new Error('smart-profiles.json could not be read; Smart stays off.');
+  }
+  let parsed: z.infer<typeof profileFile>;
+  try { parsed = profileFile.parse(JSON.parse(raw)); }
+  catch { throw new Error('smart-profiles.json is invalid. Use {"version":1,"models":{"MODEL_ID":"routine|standard|complex|extended"}}; Smart stays off.'); }
+  return { profiles: new Map(Object.entries(parsed.models)), source: 'file' };
+}
+
+/** Catalog entries with a reviewed profile. Unprofiled models stay out of Smart's choices. */
+export function profiledCandidates(models: readonly { id: string; contextWindow?: number; image?: boolean }[], profiles: ReadonlyMap<string, Level>): SmartCandidate[] {
+  return models.flatMap(model => {
+    const level = profiles.get(model.id);
+    return level && MODEL_ID.test(model.id) ? [{ id: model.id, level, contextWindow: model.contextWindow, image: model.image }] : [];
+  });
+}
+
+/** The answer to the inclusion prompt. Returns the confirmed IDs, or undefined to cancel. */
+export function includedIds(candidates: readonly SmartCandidate[], answer: string): Set<string> | undefined {
+  const ids = candidates.map(candidate => candidate.id);
+  const trimmed = answer.trim();
+  if (!trimmed) return undefined;
+  const selected = trimmed === 'included' ? ids : trimmed.split(/[ ,]+/);
+  if (!selected.length || !selected.every(id => ids.includes(id))) return undefined;
+  return new Set(selected);
+}
+
+export type AdviseInput = {
+  candidates: readonly SmartCandidate[];
+  included: ReadonlySet<string>;
+  active?: string;
+  text: string;
+  historyTokens: number;
+  image: boolean;
+  fileWrite: boolean;
+  previous?: SmartState;
+};
+
+/** One offline routing decision. No network, credentials, prompt logging or model call. */
+export function advise(input: AdviseInput): SmartResult {
+  const key = (id: string) => `${PROVIDER}/${id}`;
+  const active = input.active && MODEL_ID.test(input.active) ? key(input.active) : undefined;
+  const request: Request = {
+    version: 1, requestId: randomUUID(), harness: 'neura', active, allowedProviders: [PROVIDER],
+    models: input.candidates.map(candidate => {
+      const confirmed = input.included.has(candidate.id);
+      return {
+        key: key(candidate.id), level: candidate.level, allowed: true, connection: 'subscription',
+        billing: confirmed ? 'included' : 'unknown', access: confirmed ? 'available' : 'unknown',
+        contextTokens: candidate.contextWindow, image: candidate.image, tools: true,
+        // Neura has no web search tool. File writes exist only through Work/YOLO tools.
+        webSearch: false, fileWrite: input.fileWrite,
+      };
+    }),
+    task: {
+      text: input.text,
+      contextTokens: Math.max(1, Math.ceil(input.historyTokens)) + Buffer.byteLength(input.text) + RESERVED_TOKENS,
+      image: input.image, previous: input.previous,
+    },
+  };
+  return recommend(request);
+}
+
+export const modelIdOf = (key: string) => key.slice(key.indexOf('/') + 1);
