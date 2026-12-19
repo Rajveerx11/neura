@@ -463,7 +463,8 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
     /** A narrow terminal gets the short form, so the cancel key never falls off the row. */
     smartPrompt(hint: string, short = hint) {
       const text = cells(terminalLabel(hint)) + 2 <= rowWidth ? hint : short;
-      return paint(shortLabel(text, Math.max(8, rowWidth - 2), ellipsis) + ': ', 'copper');
+      // The label and its ': ' suffix together never exceed the row.
+      return paint(rowWidth < 3 ? shortLabel(text, rowWidth, ellipsis) : shortLabel(text, rowWidth - 2, ellipsis) + ': ', 'copper');
     },
     feedback(text: string, kind: 'error' | 'warning' | 'cancelled' | 'info' = 'info') {
       const prefix = kind === 'error' ? 'Error: ' : kind === 'warning' ? 'Warning: ' : '';

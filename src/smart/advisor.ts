@@ -74,6 +74,15 @@ export function includedIds(candidates: readonly SmartCandidate[], answer: strin
   return new Set(selected);
 }
 
+// Short text that points back at the chat ("make it shorter", "go ahead", "do the same for X").
+const REFERS_BACK = /\b(?:it|this|that|these|those|them|same|again|above|previous|earlier|instead|also|too|continue|proceed|go ahead|retry)\b/i;
+
+/** Only a task that depends on the chat may inherit the earlier task's level and risk. */
+export function refersToEarlierTask(text: string): boolean {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  return words.length > 0 && words.length <= 12 && REFERS_BACK.test(text);
+}
+
 export type AdviseInput = {
   candidates: readonly SmartCandidate[];
   included: ReadonlySet<string>;
@@ -96,7 +105,10 @@ export function advise(input: AdviseInput): SmartResult {
       return {
         key: key(candidate.id), level: candidate.level, allowed: true, connection: 'subscription',
         billing: confirmed ? 'included' : 'unknown', access: confirmed ? 'available' : 'unknown',
-        contextTokens: candidate.contextWindow, image: candidate.image, tools: true,
+        // Switching starts a new chat, so only the current model must also hold the existing history.
+        contextTokens: candidate.contextWindow === undefined || candidate.id === input.active ? candidate.contextWindow
+          : candidate.contextWindow + Math.max(0, Math.ceil(input.historyTokens)),
+        image: candidate.image, tools: true,
         // Neura has no web search tool. File writes exist only through Work/YOLO tools.
         webSearch: false, fileWrite: input.fileWrite,
       };

@@ -26,7 +26,7 @@ import { configuredVault, selfLearningStatus, setSelfLearning } from '../agent/n
 import { MAX_IMAGE_BYTES, readClipboardImage } from './clipboard-image.ts';
 import { createYoloTools, runOnHost, YOLO_CONFIRMATION, YOLO_INSTRUCTIONS, YOLO_WARNING } from './yolo.ts';
 import { visualTool } from './visual.ts';
-import { advise, includedIds, loadSmartProfiles, modelIdOf, profiledCandidates, type Level, type SmartCandidate, type SmartState } from './smart/advisor.ts';
+import { advise, includedIds, refersToEarlierTask, loadSmartProfiles, modelIdOf, profiledCandidates, type Level, type SmartCandidate, type SmartState } from './smart/advisor.ts';
 import { createTerminalUI, terminalText, commandMatches, type Mode, type TerminalStatus } from './terminal-ui.ts';
 import { discoverSkills, skillName, skillRoots, skillTurn, SKILL_TOOL, withoutSkillResults, type InstalledSkill } from './skills.ts';
 import { clearDraft, createCommandKeyboard } from './prompt-input.ts';
@@ -508,6 +508,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     async function enableSmart() {
       if (!rl || bridge) throw new Error('Smart routing needs an interactive terminal: it asks you before each task.');
       if (provider.provider !== 'openai-codex') throw new Error('Smart routing uses the ChatGPT subscription catalog. Select it with /model openai-codex first.');
+      disableSmart(); // A failed or cancelled setup must leave Smart off, never on with an older confirmation.
       abort = new AbortController();
       try {
         const { profiles, source } = await loadSmartProfiles(home);
@@ -525,15 +526,14 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
             : 'Smart routing stays off. No model was confirmed.');
           return;
         }
-        disableSmart();
         smartOn = true; smartIncluded = included; smartCatalog = candidates; smartProfiles = profiles;
         sayWrapped(`Smart routing: on for ${[...included].join(', ')}. Before each new ${mode === 'learn' ? 'Work or YOLO ' : ''}task Neura suggests a model and you choose. It never switches, sends or approves anything by itself. Confirmation lasts until you exit, sign out or use /smart off.`);
       } finally { abort = undefined; }
     }
     /** Ask before one interactive task. Returns the task to send, or undefined when the user cancels. */
     async function smartRoute(text: string): Promise<string | undefined> {
-      if (!smartOn || mode === 'learn' || !rl || !smartCatalog || reconciliationRequired || !text.trim() || text.length > 32000) return text;
-      if (provider.provider !== 'openai-codex') { sayWrapped('Smart routing paused: it covers only the ChatGPT subscription catalog. Sending with the current model.'); return text; }
+      if (!smartOn || mode === 'learn' || !rl || !smartCatalog || reconciliationRequired || !text.trim() || text.length > 32000) { smartPrevious = undefined; return text; }
+      if (provider.provider !== 'openai-codex') { smartPrevious = undefined; sayWrapped('Smart routing paused: it covers only the ChatGPT subscription catalog. Sending with the current model.'); return text; }
       let task = text;
       abort = new AbortController();
       const signal = abort.signal;
@@ -553,13 +553,13 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
             // Judge each task on its own. Only one that cannot stand alone ("go ahead", "fix it")
             // inherits the earlier task's level and risk, so a hard task never ratchets the whole chat.
             result = advise(request);
-            if (result.decision === 'clarify' && smartPrevious) { result = advise({ ...request, previous: smartPrevious }); followUp = true; }
+            if (result.decision === 'clarify' && smartPrevious && refersToEarlierTask(task)) { result = advise({ ...request, previous: smartPrevious }); followUp = true; }
           } catch { say('Smart routing could not evaluate this task. Nothing was sent.'); return undefined; }
           if (result.decision === 'clarify') {
             stdout.write(terminal().smartAdvice({ title: 'More detail could change the suggestion', reason: result.reason, notes: [], choices: [] }) + '\n');
             const answer = await ask(`Add detail, Enter sends as is with ${currentLabel}, c cancels`, 'Detail, Enter sends, c cancels');
             if (/^c(?:ancel)?$/i.test(answer)) { say('Cancelled. Nothing was sent.'); return undefined; }
-            if (!answer) return task;
+            if (!answer) { smartPrevious = result.state; return task; }
             task = `${task}\n${answer}`;
             continue;
           }
@@ -568,6 +568,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
             stdout.write(terminal().smartAdvice({ title: 'No suggestion', reason: result.reason, notes, choices: [] }) + '\n');
             const answer = await ask(`Enter sends with ${currentLabel}, c cancels`, 'Enter sends, c cancels');
             if (answer) { say('Cancelled. Nothing was sent.'); return undefined; }
+            smartPrevious = result.state; // Keeps requirements such as web search for a terse follow-up.
             return task;
           }
           let ids = [result.model, ...result.alternatives].map(modelIdOf);
@@ -1008,6 +1009,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         const skill = installedSkills.find(entry => entry.name === name);
         if (!skill) throw new Error('Installed skill not found. Type $ to list available skills.');
         if (!task.trim()) throw new Error(`Use $${skill.name} TASK to apply this skill.`);
+        smartPrevious = undefined; // Unrouted turns leave no task state for a later follow-up.
         await turn(text, task, undefined, skill);
         return true;
       }
@@ -1071,6 +1073,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         } finally { abort = undefined; }
       } else if (command === 'subagent') {
         if (mode !== 'work') throw new Error('Subagents require Work mode.');
+        smartPrevious = undefined;
         const [, action = 'list', detail = ''] = /^(\S+)(?:\s+([\s\S]*))?$/.exec(rest.trim()) ?? [];
         if (action === 'list' && !detail) {
           for (const [role, description] of Object.entries(subagents.roles())) say(`${role}: ${description}`);
@@ -1296,6 +1299,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
       try {
         if (job) {
           say(`Running schedule #${job.id}.`);
+          smartPrevious = undefined;
           const succeeded = await turn(job.task);
           if (job.interval) {
             if (succeeded && canRunScheduled()) schedules.repeat(job);

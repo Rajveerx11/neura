@@ -1,4 +1,5 @@
 // Vendored from SmartModelRouter src/analyze.ts at commit d938039 (rules-9). Keep in step with that repository.
+// Local patches (send upstream): negated search phrases; a separate live request survives supplied material.
 import { levels, risks, type State, type Task } from "./contract.ts";
 
 function maximum<T extends string>(order: readonly T[], initial: T, ...hints: (T | undefined)[]): T {
@@ -17,7 +18,7 @@ function detectOutputAndSources(text: string) {
   const news = /\b(?:latest|recent|current|trending|breaking|today['’]?s?)\b(?: [\w-]+){0,5} (?:news|headlines|stories|updates)\b|\b(?:news|headlines) (?:from )?today\b/.test(text);
   const competitorLookup = /\b(?:find|gather|collect|look up|search for)\b[^.!?\n]{0,90}\b(?:competitors?|competing brands|rivals?)\b/.test(text);
   const search = /\b(?:search the web|search online|browse the web|look up online|(?:use|run|perform) (?:a |the )?(?:live )?web search)\b/.test(
-    text.replace(/\b(?:do not|don't|don’t|never) (?:use|run|perform) (?:a |the )?(?:live )?web search\b/g, ""),
+    text.replace(/\b(?:do not|don't|don’t|never) (?:(?:use|run|perform) (?:a |the )?(?:live )?web search|search the web|search online|browse the web|look up online)\b/g, ""),
   );
   const htmlFile = /\b(?:give me|create|save|generate|export|produce|make|write|deliver|return|as)\b[^!?\n.]{0,80}(?:\bhtml file\b|\.html\b)/.test(text);
   const current = /\b(?:latest|current|today['’]?s?|this (?:week|month)['’]?s?|up[- ]to[- ]date|live)\b(?: [\w-]+){0,5} (?:prices?|pricing|rates?|offers?|availability|launches|releases?|announcements?|listings?|statistics|figures|deals?)\b/.test(text);
@@ -25,10 +26,12 @@ function detectOutputAndSources(text: string) {
   const outputFile = /\b(?:save|create|export|generate|produce|deliver|make|write|convert|return|as)\b[^.!?\n]{0,100}(?:\b(?:csv|pdf|xlsx|json|markdown|text|excel|pptx|docx|xml) file\b|\.(?:csv|pdf|xlsx|json|md|txt|pptx|docx|xml)\b)/.test(text);
   const editFiles = /\b(?:patch|modify|update|edit|change|create|add|write|save|apply|fix|refactor|implement|repair|resolve)\b[^.!?\n]{0,100}(?:\b(?:in|to|inside|within) (?:the |this |our |my )?(?:repo(?:sitory)?|workspace|codebase|project files?)\b|[\w/-]+\.(?:tsx?|jsx?|py|rs|go|java|css|sql|ya?ml)\b)/.test(text);
   const directEdit = /\b(?:edit|modify|patch|update|refactor|change) (?:this |the |our |my )?(?:workspace|repo(?:sitory)?|codebase|(?:source |project |config )?files?)\b/.test(text);
+  // Supplied material exempts only itself. A separate request for live information still needs search.
+  const liveRequest = /\b(?:find|gather|get|fetch|look up|search for|check|pull|collect)\b[^.!?\n]{0,60}\b(?:latest|recent|current|trending|breaking|today['’]?s?|live)\b[^.!?\n]{0,40}\b(?:news|headlines|stories|updates|prices?|pricing|rates?)\b/.test(text);
   return {
     news, htmlFile, fileWrite: htmlFile || outputFile || editFiles || directEdit,
     codeEdit: editFiles || directEdit,
-    webSearch: search || publicSources || (!supplied && (news || current || competitorLookup)),
+    webSearch: search || publicSources || liveRequest || (!supplied && (news || current || competitorLookup)),
   };
 }
 

@@ -16,6 +16,7 @@ To run `neura` from any directory on Linux or macOS, link the POSIX launcher ont
 your PATH. It follows the link back to this checkout and uses the `node` on PATH:
 
 ```sh
+mkdir -p ~/.local/bin   # must also be on PATH
 ln -s "$PWD/launcher/neura" ~/.local/bin/neura
 neura --check
 ```

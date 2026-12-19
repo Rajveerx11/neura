@@ -6,7 +6,8 @@
 fifth mode and does not change permissions. Before each interactive task it runs
 the SmartModelRouter `rules-9` advisor offline, then waits for your choice. Only
 an explicit choice switches models, and a switch starts a new chat. Only the core
-is vendored in `src/smart/`, from commit `d938039`. Its Pi, Codex app-server and
+is vendored in `src/smart/`, from commit `d938039`, with two local analyzer patches
+for negated search phrases and live requests alongside supplied material. Its Pi, Codex app-server and
 Claude adapters, its CLI and its SQLite feedback history are not.
 
 Evidence, gathered outside the repository: 22 of the router's own tests passed
@@ -25,7 +26,9 @@ The catalog listed nine models with image input and context sizes. Smart offered
 four profiled ones and left five unprofiled IDs out. Live turns covered a routine task
 on `gpt-6-luna`, a follow-up that kept that chat, a switch to `gpt-6.3-astra` for a
 diagnosis, a file write under Work and `/resume` to the earlier chat. Image carry-over
-remains untested because image paste works only on Windows.
+remains untested because image paste works only on Windows. A local CodeRabbit review
+of the branch reported eight minor findings. All were validated and fixed, with
+out-of-repository checks for each.
 
 ## Task failure reporting (2026-12-10)
 
