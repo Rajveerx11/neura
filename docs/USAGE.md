@@ -163,6 +163,62 @@ URL in a browser on the machine running Neura. The same URL appears in T3.
 The model chooses when to use a visual. If it skips the visual but you want one,
 ask directly. Invalid visual content falls back to the normal answer or lesson.
 
+## Smart routing
+
+Smart routing suggests a ChatGPT subscription model before each new interactive
+Work or YOLO task. You choose the model. Start with `neura --smart`, or enter
+`/smart on` in a session. `/smart off` turns it off, and `/smart` shows its state.
+The status bar reads `work mode · Smart routing` while it is on.
+
+When you turn it on, Neura reads the subscription catalog and lists the models
+that have a Smart profile. The catalog cannot prove per-model pricing. Type
+`included` only if every listed model is in your plan without extra credits.
+Otherwise enter just the included IDs. Enter cancels. The confirmation lasts until
+you exit, sign in again, sign out or use `/smart off`. If another terminal changes
+the ChatGPT account, Smart stops the next request and turns off. Run `/smart on`
+to confirm models for the new account.
+
+For each task Neura shows a suggestion, its reason and other eligible models:
+
+- Enter uses the suggestion. A number picks another listed model.
+- `k` keeps the current model. `c` cancels, and nothing is sent.
+- If the router needs more detail, add it or press Enter to send the task as is.
+- If no model qualifies, Neura says why. Enter sends with the current model.
+
+Each task is judged on its own. Only a task that cannot stand alone, such as
+`go ahead` or `fix it`, inherits the earlier task's level and risk. In that case
+the current model stays suggested whenever it qualifies, because switching would
+drop the chat the follow-up refers to.
+
+When a task is unfinished, including after `/reconcile`, Smart offers to continue
+on the current model. This keeps the original task and its review and verification
+baseline. Cancel and use `/new` to start a separate task.
+
+Switching models starts a new chat, as `/model` does. With history enabled,
+`/resume` returns to the saved chat. With `--no-history`, switching clears the
+conversation and `/resume` reports “History disabled.” Pasted images stay with
+the routed task. Neura checks that the chosen model is still listed before switching.
+
+The decision runs offline, using the vendored SmartModelRouter rules in
+`src/smart/`. It makes no model call and stores no prompt or choice. Its English
+keyword rules can misjudge a task. A review flag is advice only: Work approvals
+still apply, and YOLO still asks for none. Neura has no web search tool, so tasks
+that need live search get no suggestion. Smart pauses in Learn, with gateway
+providers, and for `$skill`, subagent and scheduled tasks. `--prompt` and ACP
+refuse `--smart`.
+
+The built-in profiles are provisional and cover only `gpt-6-luna` (routine),
+`gpt-6.1-sol` and `gpt-6.2-sol` (standard), and `gpt-6.3-astra` (complex). To
+match the IDs your catalog actually lists, create `NEURA_HOME/smart-profiles.json`.
+It replaces the built-in table:
+
+```json
+{ "version": 1, "models": { "gpt-6-luna": "routine", "gpt-6.3-astra": "complex" } }
+```
+
+Levels are `routine`, `standard`, `complex` and `extended`. If the file is invalid
+or larger than 64 KiB, Smart stays off.
+
 ## Loops and schedules
 
 In interactive Work, `/loop 15m Summarize recent commits` repeats a task.

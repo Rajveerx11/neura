@@ -25,7 +25,7 @@ use application-level controls. Model transports can use the network. The editab
 
 ## Entry points and shared runtime
 
-`launcher/neura.cmd` starts `src/cli.ts`. Interactive startup shows the approved
+`launcher/neura.cmd` (Windows) and `launcher/neura` (Linux/macOS) start `src/cli.ts`. Interactive startup shows the approved
 logo, prompt-adjacent status and prompt; headless and ACP output omit artwork.
 `src/acp.ts` bridges newline-delimited JSON-RPC to that same CLI through its injected
 I/O/controller interface. There is no second agent loop or Pi profile lookup.
