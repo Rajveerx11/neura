@@ -1,6 +1,7 @@
 // Neura host adapter for the vendored SmartModelRouter core. Advisory only:
 // it never selects a model, submits a task or grants an approval by itself.
 import { randomUUID } from 'node:crypto';
+import { constants } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
@@ -37,9 +38,12 @@ export async function loadSmartProfiles(home: string): Promise<{ profiles: Map<s
   const file = path.join(home, 'smart-profiles.json');
   let raw: string;
   try {
-    const handle = await fs.open(file, 'r');
+    // Owner configuration, read like Neura's other trusted files: no links, regular file only.
+    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      if ((await handle.stat()).size > MAX_PROFILE_BYTES) throw new Error('smart-profiles.json is larger than 64 KiB; Smart stays off.');
+      const stat = await handle.stat();
+      if (!stat.isFile()) throw new Error('smart-profiles.json must be a regular file; Smart stays off.');
+      if (stat.size > MAX_PROFILE_BYTES) throw new Error('smart-profiles.json is larger than 64 KiB; Smart stays off.');
       raw = await handle.readFile('utf8');
     } finally { await handle.close(); }
   } catch (error) {
