@@ -12,6 +12,17 @@ needed, then `just doctor`, `just setup` in a fresh checkout and `just check`.
 The recipes prefer the NVM installation pinned in `.nvmrc`. These checks do
 not certify command isolation or an unattended proof run.
 
+To run `neura` from any directory on Linux or macOS, link the POSIX launcher onto
+your PATH. It follows the link back to this checkout and uses the `node` on PATH:
+
+```sh
+ln -s "$PWD/launcher/neura" ~/.local/bin/neura
+neura --check
+```
+
+`NEURA_SOURCE` overrides the checkout. A bare `neura` from your home directory opens
+a scratch workspace; pass `--cwd PATH` or start it inside a project.
+
 For the Windows harness use PowerShell, Git and Node `24.15+` with npm. CI uses Node
 `24.16.0`. Recorded local tests used `24.19.0`. Learn's first store creation
 requires native Windows. Install both exact locked graphs without lifecycle scripts:
