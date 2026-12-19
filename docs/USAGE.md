@@ -174,7 +174,9 @@ When you turn it on, Neura reads the subscription catalog and lists the models
 that have a Smart profile. The catalog cannot prove per-model pricing. Type
 `included` only if every listed model is in your plan without extra credits.
 Otherwise enter just the included IDs. Enter cancels. The confirmation lasts until
-you exit, sign in again, sign out or use `/smart off`.
+you exit, sign in again, sign out or use `/smart off`. If another terminal changes
+the ChatGPT account, Smart stops the next request and turns off. Run `/smart on`
+to confirm models for the new account.
 
 For each task Neura shows a suggestion, its reason and other eligible models:
 
@@ -188,9 +190,14 @@ Each task is judged on its own. Only a task that cannot stand alone, such as
 the current model stays suggested whenever it qualifies, because switching would
 drop the chat the follow-up refers to.
 
-A different model starts a new chat, as `/model` does. The earlier chat stays
-saved, and `/resume` returns to it. Pasted images stay with the routed task.
-Neura checks that the chosen model is still listed before switching.
+When a task is unfinished, including after `/reconcile`, Smart offers to continue
+on the current model. This keeps the original task and its review and verification
+baseline. Cancel and use `/new` to start a separate task.
+
+Switching models starts a new chat, as `/model` does. With history enabled,
+`/resume` returns to the saved chat. With `--no-history`, switching clears the
+conversation and `/resume` reports “History disabled.” Pasted images stay with
+the routed task. Neura checks that the chosen model is still listed before switching.
 
 The decision runs offline, using the vendored SmartModelRouter rules in
 `src/smart/`. It makes no model call and stores no prompt or choice. Its English

@@ -30,6 +30,15 @@ remains untested because image paste works only on Windows. A local CodeRabbit r
 of the branch reported eight minor findings. All were validated and fixed, with
 out-of-repository checks for each.
 
+The hosted review found six inline issues and two additional risks involving
+unfinished tasks and shared sign-ins. After the fixes, isolated Linux checks
+with a simulated subscription verified that continuations kept the original
+task ID and Git baseline, including after `/reconcile`. Account changes blocked
+requests during setup, selection and transport. Cancellation during session
+creation stopped submission. Checks also covered dependent and independent
+tasks, the 32,000-character limit with clarification, profile files including
+a named pipe with no writer, and launchers reached through linked directories.
+
 ## Task failure reporting (2026-12-10)
 
 A failed lookup no longer makes an otherwise successful turn exit 1. In Work, a

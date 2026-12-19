@@ -39,7 +39,7 @@ export async function loadSmartProfiles(home: string): Promise<{ profiles: Map<s
   let raw: string;
   try {
     // Owner configuration, read like Neura's other trusted files: no links, regular file only.
-    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const stat = await handle.stat();
       if (!stat.isFile()) throw new Error('smart-profiles.json must be a regular file; Smart stays off.');
@@ -75,12 +75,12 @@ export function includedIds(candidates: readonly SmartCandidate[], answer: strin
 }
 
 // Short text that points back at the chat ("make it shorter", "go ahead", "do the same for X").
-const REFERS_BACK = /\b(?:it|this|that|these|those|them|same|again|above|previous|earlier|instead|also|too|continue|proceed|go ahead|retry)\b/i;
+const REFERS_BACK = /\b(?:it|them|same|again|above|previous|earlier|instead|continue|proceed|go ahead|retry)\b|\b(?:this|that|these|those)\b(?!\s*(?::|week\b|month\b|year\b))/i;
 
 /** Only a task that depends on the chat may inherit the earlier task's level and risk. */
 export function refersToEarlierTask(text: string): boolean {
   const words = text.trim().split(/\s+/).filter(Boolean);
-  return words.length > 0 && words.length <= 12 && REFERS_BACK.test(text);
+  return words.length > 0 && words.length <= 12 && !text.includes('\n') && REFERS_BACK.test(text);
 }
 
 export type AdviseInput = {

@@ -7,8 +7,28 @@ import { redactCredentialTokens, redactSensitiveText } from "../agent/neura/reda
 export const PROVIDER_KINDS = ["local", "openai", "anthropic", "openai-codex", "openrouter", "airouter"] as const;
 type ProviderKind = (typeof PROVIDER_KINDS)[number];
 export type ProviderConfig = {
-  [Provider in ProviderKind]: { provider: Provider; model: string; baseURL?: string; reasoningSummary?: boolean };
+  [Provider in ProviderKind]: { provider: Provider; model: string; baseURL?: string; reasoningSummary?: boolean; checkAccount?: AccountCheck };
 }[ProviderKind];
+
+type AccountCheck = (accountId: string) => void;
+
+// Keep the identity in memory only. A token refresh for the same account is fine.
+export async function bindCodexAccount(signal: AbortSignal, onChange: () => void) {
+  const { accountId } = await codexAuthorization(signal);
+  const check: AccountCheck = current => {
+    if (current === accountId) return;
+    onChange();
+    throw new Error("ChatGPT account changed. Smart routing is off. Use /smart on to confirm models again.");
+  };
+  return {
+    check,
+    async verify(signal: AbortSignal) {
+      const current = await codexAuthorization(signal);
+      signal.throwIfAborted();
+      check(current.accountId);
+    },
+  };
+}
 
 type ChatModel = ReturnType<ReturnType<typeof createOpenAI>["chat"]>;
 type ChatOptions = Parameters<ChatModel["doGenerate"]>[0];
@@ -286,12 +306,13 @@ async function codexDenialHint(response: Response, signal?: AbortSignal, deadlin
 }
 
 // Protocol reference: @mastra/code-sdk@1.15.0, Apache-2.0; see docs/CODEX_AUTH.md.
-async function codexFetch(url: Parameters<typeof fetch>[0], init?: RequestInit): Promise<Response> {
+async function codexFetch(url: Parameters<typeof fetch>[0], init?: RequestInit, checkAccount?: AccountCheck): Promise<Response> {
   const target = new URL(url instanceof Request ? url.url : url);
   if (target.href !== CODEX_ENDPOINT || init?.method !== "POST" || typeof init.body !== "string") throw new Error("Invalid Codex transport request");
   const signal = init.signal ?? undefined;
   signal?.throwIfAborted();
   const { access, accountId } = await codexAuthorization(signal);
+  checkAccount?.(accountId);
   const body = JSON.parse(init.body);
   const streaming = body.stream === true;
   const instructions: string[] = typeof body.instructions === "string" ? [body.instructions] : [];
@@ -342,12 +363,13 @@ export type SubscriptionModel = { id: string; contextWindow?: number; image?: bo
 const windowSize = (value: unknown) => Number.isSafeInteger(value) && (value as number) > 0 && (value as number) <= 1e9 ? value as number : undefined;
 
 /** Explicit metadata discovery only; never import catalog instructions, policies or tools. */
-export async function listCodexModels({ signal, baseURL }: { signal?: AbortSignal; baseURL?: string } = {}): Promise<SubscriptionModel[]> {
+export async function listCodexModels({ signal, baseURL, checkAccount }: { signal?: AbortSignal; baseURL?: string; checkAccount?: AccountCheck } = {}): Promise<SubscriptionModel[]> {
   if (baseURL) throw new Error("ChatGPT subscription uses only the fixed Codex endpoint");
   signal?.throwIfAborted();
   const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8"));
   if (typeof version !== "string" || version.length > 80) throw new Error("Neura client version is invalid");
   const { access, accountId } = await codexAuthorization(signal);
+  checkAccount?.(accountId);
   const deadline = performance.now() + 5000;
   const requestSignal = signal ? AbortSignal.any([signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000);
   const url = new URL(CODEX_MODELS_ENDPOINT);
@@ -516,7 +538,7 @@ function gatewayChat(provider: GatewayProvider, model: string): ChatModel {
 }
 
 /** API keys come only from the named environment variables; subscription login is separate. */
-export function createConfiguredModel({ provider, model, baseURL, reasoningSummary = true }: ProviderConfig) {
+export function createConfiguredModel({ provider, model, baseURL, reasoningSummary = true, checkAccount }: ProviderConfig) {
   if (!model.trim()) throw new Error("Model name is required");
   if (provider === "openrouter" || provider === "airouter") {
     rejectGatewayOverride(provider, baseURL);
@@ -525,7 +547,8 @@ export function createConfiguredModel({ provider, model, baseURL, reasoningSumma
   if (provider === "openai-codex") {
     if (baseURL) throw new Error("ChatGPT subscription uses only the fixed Codex endpoint");
     // The placeholder is never sent: codexFetch replaces all headers with subscription credentials.
-    const configured = createOpenAI({ apiKey: "unused-subscription-placeholder", baseURL: "https://chatgpt.com/backend-api/codex", fetch: codexFetch }).responses(model);
+    const configured = createOpenAI({ apiKey: "unused-subscription-placeholder", baseURL: "https://chatgpt.com/backend-api/codex",
+      fetch: (url, init) => codexFetch(url, init, checkAccount) }).responses(model);
     const optionsForCodex = (options: Parameters<ChatModel["doGenerate"]>[0]) => ({ ...options, providerOptions: { ...options.providerOptions, openai: { ...options.providerOptions?.openai, store: false, reasoningSummary: reasoningSummary ? "auto" : null } } });
     // Disable storage before SDK prompt conversion too, so history is inline rather than item references.
     const generate = configured.doGenerate.bind(configured);

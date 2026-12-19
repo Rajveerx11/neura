@@ -12,7 +12,7 @@ else
       *) self=$(dirname "$self")/$target ;;
     esac
   done
-  NEURA_ROOT=$(cd "$(dirname "$self")/.." && pwd -P)
+  NEURA_ROOT=$(CDPATH= cd -P "$(dirname "$self")/.." && pwd -P) || exit 1
 fi
 if ! command -v node >/dev/null 2>&1; then
   echo "neura: Node.js 24.15 or later is required on PATH." >&2
