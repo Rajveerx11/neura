@@ -25,6 +25,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: 'sessions', description: 'List saved sessions for this workspace' },
   { name: 'resume', args: '[UUID]', description: 'Choose or resume a saved chat' },
   { name: 'reconcile', description: 'Acknowledge inspection of an interrupted task before continuing' },
+  { name: 'smart', args: '[on|off]', description: 'Smart routing: suggest a fitting subscription model before each Work or YOLO task', options: [['on', 'Suggest a model for each new task'], ['off', 'Send tasks with the current model']] },
   { name: 'selflearn', args: '[on|off]', description: 'Show or switch self-learning; each mode keeps its own Obsidian vault', options: [['on', 'Learn into each mode vault'], ['off', 'Stop saving and recalling lessons']] },
   { name: 'thinking', args: '[on|off]', description: 'Show or hide provider reasoning summaries', options: [['on', 'Show summaries'], ['off', 'Hide summaries']] },
   { name: 'workflow', args: '[on|off]', description: 'Independent read-only review of Work changes', options: [['on', 'Review each change'], ['off', 'No automatic review']] },
@@ -77,6 +78,8 @@ export type TerminalStatus = {
   history: 'on' | 'off' | 'save failed'; sessionState: 'new' | 'resumed'; sessionId?: string;
   thinking: boolean; messageCount: number; lastTurnUsage?: { inputTokens: number; outputTokens: number; contextTokens?: number };
   user?: string; branch?: string; contextWindow?: number;
+  /** Smart routing layers over Work or YOLO. It never changes their permissions. */
+  smart?: boolean;
 };
 const palette: Record<Tone, string> = {
   copper: '217;120;65', bone: '232;226;216', dim: '122;130;139', warning: '211;166;74', error: '223;107;99', code: '134;167;215', ok: '126;186;110', shell: '253;93;177',
@@ -274,6 +277,7 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
         ['/model PROVIDER MODEL [URL]', 'Select a model explicitly. OpenRouter and AIRouter use fixed endpoints.'],
         ['/login · /logout', 'Interactive ChatGPT subscription sign-in or local credential removal. API billing is never a fallback.'],
         ['/thinking [on|off]', 'Provider summaries only. Hidden internal reasoning is not available.'],
+        ['/smart [on|off]', 'Smart routing over Work or YOLO with the ChatGPT subscription. Before each new task Neura suggests the lightest profiled model that fits, and you choose. It never sends, switches or approves anything by itself. Switching models starts a new chat.'],
       ]),
       group('Conversation', [
         ['/status', 'Mode, model, workspace, history, last-turn usage and the context window from the provider catalog.'],
@@ -296,6 +300,7 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
         ['--mode work|learn', 'Start in Work (default) or Learn. Never persisted: a new process starts in Work.'],
         ['--yolo', 'Start in YOLO with no prompt: no sandbox, no approvals, network and full account access. The flag is your consent. Use only on repositories you trust.'],
         ...(width >= 46 ? [['--dangerously-bypass-approvals-and-sandbox', 'Same as --yolo.'] as [string, string]] : []),
+        ['--smart', 'Start with Smart routing on. Interactive terminal only.'],
         ['--provider PROVIDER', 'openai-codex (default), local, openai, anthropic, openrouter or airouter.'],
         ['--model NAME · --base-url URL', 'Explicit model and endpoint. Subscription default comes from the catalog, never a guessed model.'],
       ]),
@@ -362,7 +367,7 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
       return rows.join('\n');
     },
     status(state: TerminalStatus) {
-      const mode = modeLabel(state.mode);
+      const mode = modeLabel(state.mode) + (state.smart ? separator + 'Smart' : '');
       const available = Math.max(1, Math.min(width, columns) - 1);
       if (available <= mode.length + 3) return paint(shortLabel(mode, available), state.mode === 'yolo' ? 'error' : 'copper');
       const model = shortLabel(`${state.provider}/${state.model || '(not selected)'}`, available - mode.length - 3);
@@ -390,7 +395,8 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
       const pointer = plainGlyphs ? '>> ' : '›› ';
       // Plain words, so shell mode stays visible under NO_COLOR.
       if (shell) return [line, paint(shortLabel(pointer + ['! shell mode', 'runs as you, no sandbox', 'delete ! to exit'].join(separator), rowWidth, ellipsis), 'shell')];
-      const mode = state.mode === 'yolo' ? ['YOLO', 'DANGER', 'no sandbox, no approvals'].join(separator) : `${state.mode} mode`;
+      const mode = (state.mode === 'yolo' ? ['YOLO', 'DANGER', 'no sandbox, no approvals'].join(separator) : `${state.mode} mode`) +
+        (state.smart ? `${separator}Smart routing` : '');
       const agents = state.runningSubagents
         ? `${separator} ${state.runningSubagents} ${state.runningSubagents === 1 ? 'subagent' : 'subagents'} running` : '';
       return [line, paint(shortLabel(pointer + mode + agents + ' (/mode to switch)', rowWidth, ellipsis), state.mode === 'yolo' ? 'error' : 'copper')];
@@ -401,7 +407,7 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
         `Mode: ${modeLabel(state.mode)}`, ...(state.mode === 'yolo' ? ['Sandbox: none · Approvals: none · Network: on'] : []), `Provider: ${state.provider}`,
         `Model: ${state.model || '(not selected)'}`, `Workspace: ${state.workspace}`,
         `Session: ${state.sessionState} ${state.sessionId || '(in memory)'}`, `History: ${state.history}`,
-        `Thinking: ${state.thinking ? 'on' : 'off'}`, `Conversation: ${state.messageCount} messages`,
+        `Thinking: ${state.thinking ? 'on' : 'off'}`, `Smart routing: ${state.smart ? 'on' : 'off'}`, `Conversation: ${state.messageCount} messages`,
         ...(state.runningSubagents ? [`Subagents running: ${state.runningSubagents}`] : []),
         ...(usage ? [`Last turn input tokens: ${usage.inputTokens}`, `Last turn output tokens: ${usage.outputTokens}`] : ['Last turn tokens: unavailable']),
         state.contextWindow
@@ -445,6 +451,20 @@ export function createTerminalUI({ isTTY = false, columns = 80, env = {}, ascii 
     pickerPrompt() { return paint(width < 56 ? 'Model number or ID (Enter cancels): ' : 'Choose a number or listed model ID; Enter cancels: ', 'copper'); },
     modelChoice(id: string, index: number, flags: { catalogDefault?: boolean; current?: boolean } = {}) {
       return paint(`  ${index + 1}. ${id}${flags.catalogDefault ? ' (catalog default)' : ''}${flags.current ? ' (current)' : ''}`, flags.current ? 'copper' : 'bone');
+    },
+    /** A Smart routing decision. Labels are model IDs; the reason is fixed router text, never the prompt. */
+    smartAdvice(advice: { title: string; reason: string; notes: string[]; choices: { label: string; recommended?: boolean; current?: boolean }[] }) {
+      const rows = [paint('[smart] ' + terminalLabel(advice.title), 'copper'), paint(prose(terminalText(advice.reason)), 'bone')];
+      for (const note of advice.notes) rows.push(paint(prose(terminalText(note)), 'warning'));
+      advice.choices.forEach((choice, index) => rows.push(paint(`  ${index + 1}. ${terminalLabel(choice.label)}` +
+        `${choice.recommended ? ' (suggested)' : ''}${choice.current ? ' (current)' : ''}`, choice.recommended ? 'copper' : 'bone')));
+      return rows.join('\n');
+    },
+    /** A narrow terminal gets the short form, so the cancel key never falls off the row. */
+    smartPrompt(hint: string, short = hint) {
+      const text = cells(terminalLabel(hint)) + 2 <= rowWidth ? hint : short;
+      // The label and its ': ' suffix together never exceed the row.
+      return paint(rowWidth < 3 ? shortLabel(text, rowWidth, ellipsis) : shortLabel(text, rowWidth - 2, ellipsis) + ': ', 'copper');
     },
     feedback(text: string, kind: 'error' | 'warning' | 'cancelled' | 'info' = 'info') {
       const prefix = kind === 'error' ? 'Error: ' : kind === 'warning' ? 'Warning: ' : '';
