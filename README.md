@@ -83,6 +83,8 @@ command.
   local HTML boards, and save with `/learn save`. There is no automatic browser synchronization.
   Restore with `/learn resume`; reimport originals before using citations again.
   See the [Learn guide](docs/LEARN_MODE.md).
+- **Visuals:** Neura can add an offline OpenUI visual to any mode when it makes
+  an explanation clearer. See [examples](docs/USAGE.md#automatic-visuals).
 - **Skills and schedules:** Apply a skill with `$NAME TASK`, or schedule supervised
   Work in the current terminal. Neither adds permissions. See [skills](docs/SKILLS.md)
   and [schedules](docs/USAGE.md#loops-and-schedules).

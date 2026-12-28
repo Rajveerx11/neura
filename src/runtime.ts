@@ -24,8 +24,8 @@ export type ToolResult = {
   display?: string;
   /** Context that should never be printed as a fallback answer. */
   modelOnly?: true;
-  /** The tool completed with a failure result that the model should still receive. */
-  failed?: true;
+  /** Show a failed tool result without withholding it from the model. A check may pass on rerun. */
+  failed?: true | "check";
 };
 
 export type ToolDefinition = {
@@ -36,7 +36,7 @@ export type ToolDefinition = {
 };
 
 /** `detail` (what the call targets) and `reason` (why it failed) are redacted, display-only text. Never sent to the model. */
-export type ToolEvent = { toolName: string; phase: "requested" | "started" | "returned" | "failed" | "blocked" | "cancelled"; detail?: string; reason?: string };
+export type ToolEvent = { toolName: string; phase: "requested" | "started" | "returned" | "failed" | "blocked" | "cancelled"; detail?: string; reason?: string; checkFailed?: true };
 /** `contextTokens`: the last request's input plus output, i.e. the conversation size the next request starts from. */
 export type TurnUsage = { inputTokens: number; outputTokens: number; contextTokens?: number };
 export type TurnLimit = "step-limit" | "output-limit";
@@ -144,7 +144,7 @@ function validToolResult(result: ToolResult): boolean {
   return !!result && Array.isArray(result.content) && Array.from(result.content).every(part => part && (
     part.type === "text" ? typeof part.text === "string" : part.type === "image" && typeof part.mimeType === "string" && typeof part.data === "string"
   )) && (result.terminate === undefined || typeof result.terminate === "boolean") && (result.display === undefined || typeof result.display === "string")
-    && (result.modelOnly === undefined || result.modelOnly === true) && (result.failed === undefined || result.failed === true);
+    && (result.modelOnly === undefined || result.modelOnly === true) && (result.failed === undefined || result.failed === true || result.failed === "check");
 }
 
 /** A tool's own refusal. Its message reaches the model; any other thrown error stays generic. */
@@ -156,9 +156,7 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
   let terminated = false;
   let closed = false;
   let reportingFailed = false;
-  let actionFailed = false;
   const report = (event: ToolEvent, invocationId?: string): boolean => {
-    actionFailed ||= event.phase === "failed" || event.phase === "blocked" || event.phase === "cancelled";
     try {
       observe(() => onToolEvent?.(event, invocationId));
       return true;
@@ -182,8 +180,8 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
         report({ toolName: definition.name, phase: "requested" }, invocationId);
         const pending = queue.then(async () => {
           const detail = toolDetail(input);
-          const emit = (phase: ToolEvent["phase"], reason?: string) =>
-            report({ toolName: definition.name, phase, ...(detail ? { detail } : {}), ...(reason ? { reason } : {}) }, invocationId);
+          const emit = (phase: ToolEvent["phase"], reason?: string, checkFailed = false) =>
+            report({ toolName: definition.name, phase, ...(detail ? { detail } : {}), ...(reason ? { reason } : {}), ...(checkFailed ? { checkFailed: true } : {}) }, invocationId);
           if (signal?.aborted) { emit("cancelled"); signal.throwIfAborted(); }
           if (closed || terminated || !current()) { emit("blocked", "Turn closed."); return feedback("Turn closed; no further actions allowed."); }
           // The effect boundary validates every input itself; nothing upstream is trusted to have done it.
@@ -218,7 +216,7 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
           // Record effect/termination state before any fallible post-action notification.
           if (result.terminate) terminated = true;
           results.push(result);
-          if (failed || result.failed) emit("failed", failureReason(result));
+          if (failed || result.failed) emit("failed", failureReason(result), result.failed === "check");
           else emit("returned");
           return result;
         });
@@ -227,7 +225,7 @@ export function createTurnTools(definitions: ToolDefinition[], signal?: AbortSig
       },
     };
   }
-  return { tools, declarations, results, report, actionFailed: () => actionFailed, reportingFailed: () => reportingFailed, isTerminated: () => terminated, close: () => { closed = true; } };
+  return { tools, declarations, results, report, reportingFailed: () => reportingFailed, isTerminated: () => terminated, close: () => { closed = true; } };
 }
 
 /** Provider options travel with a history part. The retired framework's private namespace is dropped. */
@@ -243,13 +241,37 @@ function imageFile(part: any) {
   return { type: "file", mediaType: part.mediaType ?? inline?.[1] ?? "image/*", data, ...partOptions(part) };
 }
 
+function replayOutput(toolName: string, output: any) {
+  if (toolName !== 'learn_progress' || output?.type !== 'content' || !Array.isArray(output.value)) return output;
+  return { ...output, value: output.value.map((item: any) => {
+    if (item?.type !== 'text' || typeof item.text !== 'string') return item;
+    try {
+      const result = JSON.parse(item.text);
+      if (!result?.currentLesson || !Object.hasOwn(result.currentLesson, 'visual')) return item;
+      return { ...item, text: JSON.stringify({ ...result, currentLesson: replayInput('learn_lesson', result.currentLesson) }) };
+    } catch { return item; }
+  }) };
+}
+
 /** Saved history keeps images as plain `media` parts; the provider contract wants `file` parts. */
 function toolOutput(part: any) {
   // Sessions saved before 2026-11-14 hold the model-facing output under the retired framework's namespace.
-  const output = part.providerOptions?.mastra?.modelOutput ?? part.output;
+  const output = replayOutput(part.toolName, part.providerOptions?.mastra?.modelOutput ?? part.output);
   if (output?.type !== "content" || !Array.isArray(output.value)) return output;
   return { type: "content", value: output.value.map((item: any) => item?.type === "media"
     ? { type: "file", mediaType: item.mediaType, data: { type: "data", data: item.data } } : item) };
+}
+
+export const VISUAL_TOOL = 'publish_visual';
+function replayInput(toolName: string, input: unknown): unknown {
+  // Local visual programs remain ephemeral even when the tool is unavailable, rejected or resumed.
+  if (toolName === VISUAL_TOOL) return {};
+  if (toolName === 'learn_lesson') {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
+    const { visual: _visual, ...rest } = input as Record<string, unknown>;
+    return rest;
+  }
+  return input;
 }
 
 /** Neura history (the shape `src/session.ts` validates) to a provider prompt. Never mutates history. */
@@ -259,7 +281,7 @@ export function modelPrompt(instructions: string, messages: any[]): any[] {
     role: message.role,
     content: parts(message.content).map((part: any) => {
       if (part.type === "image") return imageFile(part);
-      if (part.type === "tool-call") return { type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: part.input, ...partOptions(part) };
+      if (part.type === "tool-call") return { type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: replayInput(part.toolName, part.input), ...partOptions(part) };
       if (part.type === "tool-result") return { type: "tool-result", toolCallId: part.toolCallId, toolName: part.toolName, output: toolOutput(part), ...partOptions(part) };
       return { type: part.type, text: part.text, ...partOptions(part) };
     }),
@@ -270,7 +292,7 @@ const count = (value: unknown): value is number => Number.isSafeInteger(value) &
 const answerText = (parts: { type: string; text?: string; providerMetadata?: { openai?: { phase?: string } } }[]) =>
   parts.filter(part => part.type === "text" && part.providerMetadata?.openai?.phase !== "commentary").map(part => part.text).join("");
 
-export async function runTurn({ model, messages, instructions, tools, signal, current = () => true, onText, onReasoning, onToolEvent, hideToolText, maxSteps = DEFAULT_TURN_STEPS, requestTimeoutMs = MODEL_REQUEST_TIMEOUT_MS }: RunTurnOptions): Promise<{ text: string; messages: any[]; stopReason: "finished" | TurnLimit; actionFailed: boolean; usage?: TurnUsage }> {
+export async function runTurn({ model, messages, instructions, tools, signal, current = () => true, onText, onReasoning, onToolEvent, hideToolText, maxSteps = DEFAULT_TURN_STEPS, requestTimeoutMs = MODEL_REQUEST_TIMEOUT_MS }: RunTurnOptions): Promise<{ text: string; messages: any[]; stopReason: "finished" | TurnLimit; usage?: TurnUsage }> {
   signal?.throwIfAborted();
   if (!Number.isSafeInteger(maxSteps) || maxSteps < 1) throw new Error("Invalid turn step limit");
   if (!Number.isInteger(requestTimeoutMs) || requestTimeoutMs < 1 || requestTimeoutMs > MODEL_REQUEST_TIMEOUT_MS) throw new Error("Invalid model request timeout");
@@ -355,7 +377,7 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
           if (typeof args === "string") { try { args = JSON.parse(args); } catch { args = undefined; } }
           const known = Object.hasOwn(turn.tools, part.toolName);
           calls.push({ part, args, known });
-          said.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: args ?? {}, ...partOptions(part) });
+          said.push({ type: "tool-call", toolCallId: part.toolCallId, toolName: part.toolName, input: replayInput(part.toolName, args ?? {}), ...partOptions(part) });
         }
       }
       if (reasoningFailed) break;
@@ -384,7 +406,7 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
     if (reasoningFailed) throw new Error("Reasoning display failed. Some actions may already have completed; inspect current state before retrying.");
     if (turn.reportingFailed()) throw new Error("Tool status output failed. Some actions may already have completed; inspect current state before retrying.");
     const display = turn.results.flatMap((result) => result.display ? [result.display] : []).join("\n");
-    if (stopReason === "finished" && !answer.trim() && !display && hideToolText) throw new Error("Model finished without an answer.");
+    if (stopReason === "finished" && !answer.trim() && hideToolText && !(display && turn.isTerminated())) throw new Error("Model finished without an answer.");
     const toolText = hideToolText ? "" : turn.results.filter(result => !result.modelOnly)
       .flatMap(result => result.content.filter(part => part.type === "text").map(part => part.text)).join("\n");
     const fallback = stopReason === "finished" ? display || toolText || "Turn ended without assistant text." : "";
@@ -392,7 +414,15 @@ export async function runTurn({ model, messages, instructions, tools, signal, cu
     const text = displayOnly ? display : [answer, display].filter(Boolean).join("\n") || fallback;
     if (text) showText(text);
     checkCurrent();
-    return { text, messages: [...messages, ...history], stopReason, actionFailed: turn.actionFailed(), ...(usage ? { usage } : {}) };
+    const safeHistory = messages.map(message => {
+      if (!Array.isArray(message.content)) return message;
+      return { ...message, content: message.content.map((part: any) => {
+        if (part.type === 'tool-call') return { ...part, input: replayInput(part.toolName, part.input) };
+        if (part.type === 'tool-result') return { ...part, output: replayOutput(part.toolName, part.output) };
+        return part;
+      }) };
+    });
+    return { text, messages: [...safeHistory, ...history], stopReason, ...(usage ? { usage } : {}) };
   } finally {
     turn.close();
   }

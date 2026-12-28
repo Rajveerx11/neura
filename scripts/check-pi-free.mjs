@@ -19,6 +19,7 @@ export const REVIEWED_LICENSES = Object.freeze({
   'axe-core@4.14.1': { license: 'MPL-2.0', reason: 'Unmodified development-only accessibility dependency under file-level copyleft; not part of the runtime graph.' },
 });
 export const REVIEWED_INSTALL_SCRIPTS = Object.freeze({
+  '@openuidev/lang-core@1.2.0': 'Reviewed optional PostHog install telemetry; supported installs skip it with --ignore-scripts.',
   'tesseract.js@7.0.0': '`opencollective-postinstall || true` donation banner only; every supported install uses --ignore-scripts.',
 });
 
@@ -132,10 +133,12 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const trace = traceImports(root, path.join(root, 'src/cli.ts'));
   errors.push(...trace.errors);
   errors.push(...traceImports(root, path.join(root, 'src/acp.ts')).errors);
-  const launcher = fs.readFileSync(path.join(root, 'launcher/neura.cmd'), 'utf8');
-  if (!launcher.includes('src\\cli.ts')) errors.push('Launcher does not invoke the new application');
-  if (/^\s*(?:call\s+)?pi(?:\s|$)/mi.test(launcher)) errors.push('Launcher invokes Pi');
-  if (launcher.includes('PI_CODING_AGENT_DIR')) errors.push('Launcher reuses legacy profile');
+  for (const [file, entry] of [['launcher/neura.cmd', 'src\\cli.ts'], ['launcher/neura', 'src/cli.ts']]) {
+    const launcher = fs.readFileSync(path.join(root, file), 'utf8');
+    if (!launcher.includes(entry)) errors.push(`${file} does not invoke the new application`);
+    if (/^\s*(?:call\s+|exec\s+)?pi(?:\s|$)/mi.test(launcher)) errors.push(`${file} invokes Pi`);
+    if (launcher.includes('PI_CODING_AGENT_DIR')) errors.push(`${file} reuses legacy profile`);
+  }
   if (errors.length) {
     console.error(errors.map(error => `FAIL: ${error}`).join('\n'));
     process.exit(1);

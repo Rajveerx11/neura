@@ -1,16 +1,20 @@
 // Plan's local inspection service. Never execute a model-supplied shell command.
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { homedir } from "node:os";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { setImmediate } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { SECRET_PATH, findProjectRoot, isPathInside } from "./plan-policy.ts";
 import { AUTOMATIC_GIT_ARGUMENTS, automaticGitEnvironment, resolveExecutable } from "./process-security.ts";
 import { redactSensitiveText } from "./redaction.ts";
 
 const MAX_FILE_BYTES = 8 * 1024 * 1024;
 const PRIVATE_COMPONENT = /^(?:\.git|\.pi|\.neura|\.claude|\.ssh|\.aws|\.azure|\.config|\.kube|\.docker|node_modules|sessions|approvals|memory|private|secrets)$/i;
-const PRIVATE_FILE = /^(?:memory\.(?:md|json|txt)|(?:auth|codex-auth|models|settings|mcp|keybindings|tokens|credentials|secrets)\.json)$/i;
+const PRIVATE_FILE = /^(?:memory\.(?:md|json|txt)|(?:auth|codex-auth|mcp|tokens|credentials|secrets)\.json)$/i;
+const PROFILE_FILE = /^(?:settings|models|keybindings)\.json$/i;
+const PROFILE_COMPONENT = /^(?:\.pi|\.neura|\.claude|\.codex|\.gemini|\.cursor|\.config|AppData)$/i;
 
 function gitMetadata(cwd: string, args: string[], input?: string): string {
   const executable = resolveExecutable("git", cwd);
@@ -40,8 +44,24 @@ function gitMetadata(cwd: string, args: string[], input?: string): string {
 
 function privatePath(root: string, target: string): boolean {
   const relative = path.relative(root, target);
-  return SECRET_PATH.test(`/${relative}`) || relative.split(/[\\/]/).some(part => PRIVATE_COMPONENT.test(part))
-    || PRIVATE_FILE.test(path.basename(relative));
+  const basename = path.basename(relative);
+  if (SECRET_PATH.test(`/${relative}`) || relative.split(/[\\/]/).some(part => PRIVATE_COMPONENT.test(part))
+    || PRIVATE_FILE.test(basename)) return true;
+  if (!PROFILE_FILE.test(basename)) return false;
+  // Include the workspace root: it can sit inside an agent profile.
+  if (target.split(path.sep).some(part => PROFILE_COMPONENT.test(part))) return true;
+  let profile = process.env.PI_CODING_AGENT_DIR;
+  if (!profile) return false;
+  const windows = process.platform === "win32";
+  const drive = windows && !profile.includes("\\") && /^\/(?:mnt\/|cygdrive\/)?([a-z])(?:\/(.*))?$/i.exec(profile);
+  try {
+    if (drive) profile = `${drive[1]}:/${drive[2] ?? ""}`;
+    else if (profile === "~" || profile.startsWith("~/") || (windows && profile.startsWith("~\\"))) {
+      profile = path.join(homedir(), profile.slice(2));
+    } else if (profile.startsWith("file://")) profile = fileURLToPath(profile);
+    const configured = path.resolve(profile);
+    return isPathInside(configured, target) || isPathInside(fs.realpathSync.native(configured), target);
+  } catch { return false; } // An unresolved profile cannot supply a canonical match.
 }
 
 function validateModelPath(requested: string): void {

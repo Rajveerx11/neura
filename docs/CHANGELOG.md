@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+- [Smart routing](USAGE.md#smart-routing) (`--smart`, `/smart on|off`) suggests a profiled
+  ChatGPT subscription model before each interactive Work or YOLO task, and you choose.
+  It uses SmartModelRouter rules vendored from commit `d938039`, runs offline and adds no dependency.
+- Changing models in a chat that is still empty keeps that chat instead of leaving an empty
+  saved session behind. Gateway routes still start a new chat.
+- `launcher/neura` runs Neura on Linux and macOS. Link it onto PATH; see [development](DEVELOPMENT.md#setup).
+- A failed lookup no longer fails the turn on its own. In Work, a failed command check clears when the exact command passes later in the same request.
+- `--prompt --json` writes a [one-line run receipt](USAGE.md#one-shot-json-receipt)
+  to stdout. Human-readable output moves to stderr; exit codes stay the same.
+- Work can read ordinary project `settings.json`, `models.json`, and
+  `keybindings.json` files. Existing write rules still apply. Agent-profile
+  copies remain private.
+
+### Offline OpenUI visuals
+
+Neura can add a visual when it makes an explanation clearer. Learn shows it on
+teach cards in the existing lesson board. Work and YOLO show a local browser link alongside
+the text answer. Visuals cannot run tools or change progress. See
+[examples](USAGE.md#automatic-visuals). This change is not in a published release.
+
 ## v2.6.0-rc.3 prerelease: Neura agent loop with Work, Learn and YOLO
 
 Current source is development/testing only, with synthetic, non-sensitive data.
