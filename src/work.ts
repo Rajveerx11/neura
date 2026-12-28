@@ -9,7 +9,7 @@ import { SECRET_PATH, PROTECTED_CONTROL } from '../agent/neura/action-paths.ts';
 import { readPlanFileSnapshot, inspectPlanFiles } from '../agent/neura/plan-files.ts';
 import { runInHumanAwaySandbox } from '../agent/neura/human-away-sandbox.ts';
 import { redactSensitiveText } from '../agent/neura/redaction.ts';
-import { ToolFeedbackError, type ToolDefinition } from './runtime.ts';
+import { ToolFeedbackError, type ToolDefinition, type ToolResult } from './runtime.ts';
 import { terminalText, type Mode } from './terminal-ui.ts';
 import type { RegressionMemory } from './regression-memory.ts';
 import { canonicalLessonPath } from './regression-store.ts';
@@ -22,6 +22,8 @@ export type WorkToolOptions = {
   search?: boolean;
   sandbox?: typeof runInHumanAwaySandbox;
   regressions?: RegressionMemory;
+  /** Shared by a request and its repair turns. Workers retain their own failure handling. */
+  failingCommands?: Set<string>;
 };
 export const READ_ONLY_TOOLS = new Set(['read', 'ls', 'grep', 'find']);
 // Routine project config. Secrets and every other dot path stay denied by the checks in fileTarget.
@@ -99,8 +101,12 @@ export function createWorkspaceTools(workspace: string, mode: () => Mode, genera
       try {
         check(signal, !READ_ONLY_TOOLS.has(name));
         const output = await execute(schema.parse(input), signal);
-        const failed = name === 'work_exec' && (output.code !== 0 || output.completed === false);
-        return { content: [{ type: 'text', text: JSON.stringify(output) }], ...(failed ? { failed: true } : {}) };
+        let failed: ToolResult['failed'];
+        if (name === 'work_exec') {
+          if (output.completed === false) failed = true;
+          else if (output.code !== 0) failed = options.failingCommands ? 'check' : true;
+        }
+        return { content: [{ type: 'text', text: JSON.stringify(output) }], ...(failed ? { failed } : {}) };
       } catch (error) {
         if (signal?.aborted) throw error;
         // The model needs the refusal to recover: stale hash, ambiguous edit, denied path. System errors name host paths instead.
@@ -261,6 +267,10 @@ export function createWorkspaceTools(workspace: string, mode: () => Mode, genera
             if (!regressionChecks.some(r => r.source === source && r.suite === suite)) regressionChecks.push(await recheck(source, suite, signal));
           }
         }
+      }
+      if (outcome.completed !== false && options.failingCommands) {
+        if (outcome.code === 0) options.failingCommands.delete(params.command);
+        else options.failingCommands.add(params.command);
       }
       return { ...outcome, ...(regressionChecks.length ? { regressionChecks } : {}), isolation: 'WSL2/bubblewrap; no network', verification: 'Command outcome only, not a full proof receipt.' };
     }),

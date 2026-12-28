@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -49,7 +50,7 @@ function distroArguments(): string[] {
   return ["-d", distro, "--exec"];
 }
 
-function runWsl(args: string[], timeoutMs: number, signal?: AbortSignal, redact = true, input?: Buffer): Promise<ProcessResult> {
+function runWsl(args: string[], timeoutMs: number, signal?: AbortSignal, redact = true, input?: Buffer, startedMarker?: string): Promise<ProcessResult> {
   return new Promise((resolve, reject) => {
     const child = execFile(wslExecutable(), [...distroArguments(), ...args], {
       env: hostEnvironment(),
@@ -58,8 +59,11 @@ function runWsl(args: string[], timeoutMs: number, signal?: AbortSignal, redact 
       maxBuffer: MAX_OUTPUT_BYTES,
       signal,
     }, (error, stdout, stderr) => {
+      const frame = startedMarker && `${startedMarker}\n`;
+      const started = !frame || stderr.includes(frame);
+      if (frame) stderr = stderr.replace(frame, "");
       const result = {
-        completed: !error || (typeof error.code === "number" && !error.killed),
+        completed: started && (!error || (typeof error.code === "number" && !error.killed)),
         code: typeof (error as { code?: unknown } | null)?.code === "number"
           ? Number((error as { code: number }).code)
           : error ? 1 : 0,
@@ -226,14 +230,15 @@ async function runScanned(workspace: string, scan: WorkspaceScan, command: strin
   const wslWorkspace = await toWslPath(workspace);
   let cleanup: ReturnType<typeof removeCreatedHostRunPaths> = { created: [], errors: [] };
   let result: ProcessResult;
+  const trackCommand = !proof && !readOnly;
   try {
-    result = await runBubblewrap(bubblewrapArguments(wslWorkspace, command, proof, scan, readOnly), timeoutMs, signal);
+    result = await runBubblewrap(bubblewrapArguments(wslWorkspace, command, proof, scan, readOnly), timeoutMs, signal, trackCommand);
   } finally { if (!readOnly) cleanup = removeCreatedHostRunPaths(workspace, scan); }
   const warnings = [
     ...(cleanup.created.length ? [`Neura removed protected paths this command created: ${cleanup.created.join(", ")}`] : []),
     ...(cleanup.errors.length ? [`Protected-path cleanup incomplete at: ${cleanup.errors.join(", ")}. Do not run host tools until you inspect this workspace manually.`] : []),
   ];
-  return warnings.length ? { ...result, code: result.code || 1, stderr: `${result.stderr}\n${warnings.join("\n")}\n` } : result;
+  return warnings.length ? { ...result, ...(trackCommand ? { completed: false } : {}), code: result.code || 1, stderr: `${result.stderr}\n${warnings.join("\n")}\n` } : result;
 }
 
 async function toWslPath(workspace: string): Promise<string> {
@@ -246,11 +251,15 @@ async function toWslPath(workspace: string): Promise<string> {
   return converted;
 }
 
-function runBubblewrap(args: string[], timeoutMs: number, signal?: AbortSignal): Promise<ProcessResult> {
+function runBubblewrap(args: string[], timeoutMs: number, signal?: AbortSignal, trackCommand = false): Promise<ProcessResult> {
   const boundary = args.indexOf("--");
   if (boundary < 0) throw new Error("Sandbox command boundary is missing.");
+  const command = args.slice(boundary + 1);
+  const marker = trackCommand ? `neura-start-${randomUUID()}` : undefined;
+  // An exit code alone cannot distinguish a command result from a WSL or bubblewrap startup error.
+  const tail = marker ? ["sh", "-c", 'printf "%s\\n" "$1" >&2 && shift && exec "$@"', "neura-work", marker, ...command] : command;
   // --args parses options only; bwrap requires the bounded command tail on its command line.
-  return runWsl(["bwrap", "--args", "0", ...args.slice(boundary)], timeoutMs, signal, true, bubblewrapInput(args.slice(0, boundary)));
+  return runWsl(["bwrap", "--args", "0", "--", ...tail], timeoutMs, signal, true, bubblewrapInput(args.slice(0, boundary)), marker);
 }
 
 /** Encode each bwrap option unchanged for --args 0; embedded separators must never become extra arguments. */

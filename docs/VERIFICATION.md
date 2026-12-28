@@ -5,6 +5,26 @@ fixtures and test-only runners. Runtime regression coverage is unavailable.
 Work review and manual proof remain separate checks and cannot establish
 production readiness or authorize publication.
 
+## Private runtime evals
+
+Runtime evidence lives outside this repository, in the private
+[`Rajveerx11/neura-evals`](https://github.com/Rajveerx11/neura-evals) repository.
+Only the owner has access. It contains:
+
+- `run.mjs` and `tasks/`: live evals. Nine tasks run real Neura in Work with
+  `--prompt --json` against a signed-in model account. Hidden checkers decide
+  pass or fail, and the agent never sees them.
+- `checks/`: regression checks for #195, #196 and #197. They need no account
+  and use a fake local model. Each takes a Neura checkout path.
+- `results/` and `FINDINGS.md`: metrics, reports and findings. Raw transcripts
+  are never stored.
+
+Latest baseline, 2026-12-10, on source identical to `74516a4`: 27 of 27 tasks
+accepted. Neura reported 24 as completed and 3 as unfinished with
+`check-failed`, which is the expected result for the missing-dependency task.
+CI does not run these evals. They are private benchmark evidence, not proof of
+production readiness.
+
 ## Repository checks
 
 ```powershell
