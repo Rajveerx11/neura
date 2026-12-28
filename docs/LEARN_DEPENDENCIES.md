@@ -1,9 +1,8 @@
 # Learn document runtime
 
-Current scope, 2026-11-09: the active Mastra Learn service reuses this parser
-runtime with the separate `agent/neura` locked graph. Current pins are canvas
-`1.1.0`, PDF.js `6.5.438`, Tesseract `7.0.0`, English data `1.0.0`, saxes `6.0.0`
-and yauzl `3.4.0`. Install with `npm ci --prefix agent/neura --ignore-scripts`.
+Neura's Learn worker uses the separate [document runtime](../agent/neura/package.json)
+and its [lockfile](../agent/neura/package-lock.json). Install from the repository
+root with `npm ci --prefix agent/neura --ignore-scripts`.
 The development launcher does not provision a sealed parser runtime or clear
 third-party distribution rights. See [Learn](LEARN_MODE.md) and the
 [M1 closure review](MASTRA_V1_DEPENDENCIES.md#m1-package-closure-review-2026-11-05).
@@ -113,6 +112,18 @@ The lockfile pins every transitive version and registry integrity hash, includin
 platform canvas binaries, `tesseract.js-core`, and `xmlchars`. `npm audit` reported
 zero known vulnerabilities for this nested graph on the review date. Registry
 audit results are not a guarantee of dependency safety.
+
+## PR #190 canvas 1.2.1 review (2026-12-28)
+
+PDF.js and the Learn worker resolve the same copy of `@napi-rs/canvas@1.2.1`.
+The published `index.js`, `js-binding.js` and `load-image.js` match 1.2.0.
+The font registration changes are in the `node-canvas.js` compatibility
+adapter, which the worker does not import. The platform binaries changed
+and were not audited at source level.
+
+On Linux with Node 24.16.0, the worker extracted text and rendered a PNG
+preview from a synthetic one-page PDF. It rejected a malformed header.
+These checks did not exercise OCR or Windows native rendering.
 
 ## PR #158 PDF.js 6.5.438 review (2026-11-09)
 
