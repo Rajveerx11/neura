@@ -17,6 +17,15 @@ Update coupled AI SDK provider contracts together; new runtime packages require
 source/lifecycle review, documentation and tests. Third-party terms remain
 separate from Neura's Apache-2.0 source license.
 
+The [provider update in #188](https://github.com/Rajveerx11/neura/pull/188)
+pairs `@ai-sdk/openai@4.0.140` with `@ai-sdk/anthropic@4.0.125`. Both resolve
+to one `@ai-sdk/provider@4.0.43` and one `@ai-sdk/provider-utils@5.0.96`.
+Check for duplicate contracts with `npm ls @ai-sdk/provider @ai-sdk/provider-utils`
+after each grouped update. On Node 24.16.0, the Neura turn loop returned text
+and usage counts from simulated OpenAI Responses, Anthropic Messages and local
+Chat Completions requests. Live services and subscription login were outside
+this check.
+
 [YAML 2.9.1](https://github.com/eemeli/yaml/releases/tag/v2.9.1) is ISC-licensed
 with zero runtime dependencies or install hooks. Neura parses bounded YAML
 frontmatter and reads two scalar values from the document tree. Collections and
