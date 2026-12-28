@@ -1,12 +1,12 @@
 # Dependency policy and review
 
-## Active graphs (2026-11-15)
+## Active graphs
 
-The active runtime pins are in [`package.json`](../package.json). Root development
-pins and the separate Learn graph were originally reviewed in the
-[M1 closure review](MASTRA_V1_DEPENDENCIES.md#m1-package-closure-review-2026-11-05).
-The nested graph currently pins canvas `1.1.0`, PDF.js `6.5.438`, Tesseract `7.0.0`,
-English OCR data `1.0.0`, saxes `6.0.0` and yauzl `3.4.0`.
+The [root manifest](../package.json) pins the CLI and development tools.
+The [Learn manifest](../agent/neura/package.json) pins the separate document
+runtime. Each has its own lockfile. The
+[M1 closure review](MASTRA_V1_DEPENDENCIES.md#m1-package-closure-review-2026-11-05)
+records the original review.
 
 Install both locked graphs with `npm ci --ignore-scripts` and
 `npm ci --prefix agent/neura --ignore-scripts`. `check:pi-free` enforces exact
