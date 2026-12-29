@@ -10,11 +10,16 @@ import { redactSensitiveText } from "../agent/neura/redaction.ts";
 export const MAX_SESSION_MESSAGES = 200;
 export const MAX_SESSION_BYTES = 1024 * 1024;
 export const MAX_RECOVERY_BYTES = 256 * 1024;
+const blockers = ['step-limit', 'output-limit', 'action-failed', 'worker-waiting', 'subagent-incomplete',
+  'verification-failed', 'check-failed', 'review-blocked', 'review-unavailable'] as const;
+export type TaskBlocker = typeof blockers[number];
 export type TaskRecovery = {
   version: 1; taskId: string; workspaceKey: string;
   stage: "running" | "unfinished" | "completed" | "reconcile";
   baseHead: string | null; baseline: TreeSnapshot | null;
   failedChecks?: string[];
+  /** Recorded outer requests, never a budget, approval or proof. Older sessions have no counter. */
+  progress?: { attempts: number; blocker?: TaskBlocker };
 };
 export type Session = { version: 1; id: string; createdAt: string; updatedAt: string; messages: any[]; recovery?: TaskRecovery; modelRoute?: string; earlierTurns?: string[] };
 export type SessionSummary = Pick<Session, "id" | "createdAt" | "updatedAt"> & { title?: string };
@@ -26,9 +31,9 @@ function record(value: unknown): value is Record<string, unknown> {
     && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null);
 }
 
-function validateRecovery(value: TaskRecovery): TaskRecovery {
+function validateRecovery(value: TaskRecovery, trim = false): TaskRecovery {
   const keys = ["version", "taskId", "workspaceKey", "stage", "baseHead", "baseline"];
-  if (!record(value) || !keys.every(key => Object.hasOwn(value, key)) || Object.keys(value).some(key => !keys.includes(key) && key !== 'failedChecks') ||
+  if (!record(value) || !keys.every(key => Object.hasOwn(value, key)) || Object.keys(value).some(key => !keys.includes(key) && key !== 'failedChecks' && key !== 'progress') ||
       value.version !== 1 || typeof value.taskId !== "string" || !idPattern.test(value.taskId) ||
       typeof value.workspaceKey !== "string" || !hashPattern.test(value.workspaceKey) ||
       !["running", "unfinished", "completed", "reconcile"].includes(value.stage) ||
@@ -36,7 +41,17 @@ function validateRecovery(value: TaskRecovery): TaskRecovery {
   if (value.failedChecks !== undefined && (!Array.isArray(value.failedChecks) || value.failedChecks.length > 64 ||
       value.failedChecks.some(id => typeof id !== 'string' || !hashPattern.test(id)) ||
       new Set(value.failedChecks).size !== value.failedChecks.length || (value.stage === 'completed' && value.failedChecks.length))) throw new Error('Invalid unresolved regression checks');
-  if (Buffer.byteLength(JSON.stringify(value)) > MAX_RECOVERY_BYTES) throw new Error("Task recovery metadata exceeds limits");
+  const p = value.progress;
+  if (p !== undefined && (!record(p) || Object.keys(p).some(k => k !== 'attempts' && k !== 'blocker') ||
+      !Number.isSafeInteger(p.attempts) || p.attempts < 1 ||
+      (p.blocker !== undefined && (value.stage !== 'unfinished' || !blockers.includes(p.blocker))))) {
+    throw new Error('Invalid task progress');
+  }
+  if (Buffer.byteLength(JSON.stringify(value)) > MAX_RECOVERY_BYTES) {
+    if (!trim || !p) throw new Error("Task recovery metadata exceeds limits");
+    // Optional diagnostics must never displace an existing baseline.
+    return validateRecovery({ ...value, progress: undefined });
+  }
   const baseline = value.baseline;
   if (baseline !== null) {
     if (!record(baseline) || Object.keys(baseline).sort().join(",") !== "files,fingerprint,head,root" ||
@@ -161,7 +176,7 @@ function normalizedSession(session: Session, trim: boolean, summarize = false): 
   if (!record(session) || !required.every(key => Object.hasOwn(session, key)) || Object.keys(session).some(key => ![...required, "recovery", "modelRoute", "earlierTurns"].includes(key)) ||
       session.version !== 1 || typeof session.id !== "string" || !idPattern.test(session.id) || !timestamp(session.createdAt) || !timestamp(session.updatedAt)) throw new Error("Invalid session envelope");
   const result: Session = { version: 1, id: session.id, createdAt: session.createdAt, updatedAt: session.updatedAt, messages: validateMessages(session.messages) };
-  if (session.recovery !== undefined) result.recovery = validateRecovery(session.recovery);
+  if (session.recovery !== undefined) result.recovery = validateRecovery(session.recovery, trim);
   if (session.earlierTurns !== undefined) {
     if (!Array.isArray(session.earlierTurns) || session.earlierTurns.length > 8 || !session.earlierTurns.every(s => typeof s === 'string' && s.length <= 540)) throw new Error('Invalid session excerpts');
     result.earlierTurns = [...session.earlierTurns];
@@ -172,6 +187,14 @@ function normalizedSession(session: Session, trim: boolean, summarize = false): 
   }
   while (result.messages.length > MAX_SESSION_MESSAGES || Buffer.byteLength(JSON.stringify(result)) > MAX_SESSION_BYTES) {
     if (!trim) throw new Error("Session exceeds history limits");
+    // Drop progress only if that alone keeps a history turn from being evicted.
+    if (result.messages.length <= MAX_SESSION_MESSAGES && result.recovery?.progress) {
+      const recovery = { ...result.recovery, progress: undefined };
+      if (Buffer.byteLength(JSON.stringify({ ...result, recovery })) <= MAX_SESSION_BYTES) {
+        result.recovery = recovery;
+        break;
+      }
+    }
     const nextTurn = result.messages.findIndex((message, index) => index > 0 && message.role === "user");
     if (nextTurn < 0) {
       if (result.earlierTurns) { delete result.earlierTurns; continue; }

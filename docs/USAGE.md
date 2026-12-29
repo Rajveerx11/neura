@@ -114,6 +114,13 @@ a placeholder instead of the image. Copy-on-select is a terminal setting: herdr'
 | `/learn` | Lesson commands, hints, answers and explicit save/resume. |
 | `/quit`, `/exit` | Close Neura. |
 
+When you resume an unfinished Work or YOLO task, Neura shows the recorded
+attempt count and the last blocker when available. Use `/status` to see them
+again. Each new request counts once, including any automatic repairs it triggers.
+Older sessions may have no count. Near the storage limit, Neura can omit these
+details to preserve the original task baseline and conversation. The count
+does not control permissions, execution budgets or verification.
+
 A line starting with `!` switches the prompt into shell mode: the box turns pink,
 the prompt reads `shell >`, and the status row says `! shell mode`. Delete the `!`
 to leave it. The command runs as you in PowerShell (bash elsewhere), outside the
