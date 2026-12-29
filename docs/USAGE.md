@@ -280,6 +280,12 @@ The named-agent workflow was inspired by [pi-interactive-subagents](https://gith
 `/verify quick` runs the pinned Proof-of-Work detector after interactive approval.
 It needs a committed Git root and configured offline proof artifacts inside WSL.
 Detector receipts never attest that tests ran. `/verify full` is unavailable.
+`/verify status` checks the saved candidate against the current workspace. Once
+a task starts, a current receipt must also match its identity and original commit.
+An older receipt without a task binding, a missing baseline or pending
+reconciliation gives `current: false` even when the files are unchanged.
+The optional `taskBinding` digest lets Neura compare tasks across restarts.
+It provides no authentication.
 See [receipt scope and prerequisites](VERIFICATION.md).
 
 ## YOLO
