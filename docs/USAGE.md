@@ -130,6 +130,13 @@ herdr's `copy_on_select` or Windows Terminal's `copyOnSelect`.
 | `/learn` | Lesson commands, hints, answers and explicit save/resume. |
 | `/quit`, `/exit` | Close Neura. |
 
+When you resume an unfinished Work or YOLO task, Neura shows the recorded
+attempt count and the last blocker when available. Use `/status` to see them
+again. Each new request counts once, including any automatic repairs it triggers.
+Older sessions may have no count. Near the storage limit, Neura can omit these
+details to preserve the original task baseline and conversation. The count
+does not control permissions, execution budgets or verification.
+
 A line starting with `!` switches the prompt into shell mode: the box turns pink,
 the prompt reads `shell >`, and the status row says `! shell mode`. Delete the `!`
 to leave it. The command runs as you in PowerShell (bash elsewhere), outside the
@@ -296,6 +303,12 @@ The named-agent workflow was inspired by [pi-interactive-subagents](https://gith
 `/verify quick` runs the pinned Proof-of-Work detector after interactive approval.
 It needs a committed Git root and configured offline proof artifacts inside WSL.
 Detector receipts never attest that tests ran. `/verify full` is unavailable.
+`/verify status` checks the saved candidate against the current workspace. Once
+a task starts, a current receipt must also match its identity and original commit.
+An older receipt without a task binding, a missing baseline or pending
+reconciliation gives `current: false` even when the files are unchanged.
+The optional `taskBinding` digest lets Neura compare tasks across restarts.
+It provides no authentication.
 See [receipt scope and prerequisites](VERIFICATION.md).
 
 ## YOLO

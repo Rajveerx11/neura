@@ -75,7 +75,11 @@ diff-check:
 
 # Agent quality gate: run before saying a change is done
 check: harness typecheck pi-free docs diff-check
-    @echo "✓ just check passed (portable checks; no runtime regression tests exist)"
+    @echo "✓ just check passed (portable checks only; external runtime checks were not run)"
+
+# Run pinned external checks against a clean checkout. Use --paths-only instead of a baseline for the portable subset.
+evals $EVALS_DIR $EVALS_BASELINE $EVALS_CANDIDATE=".":
+    node scripts/run-external-checks.mjs
 
 # Same as CI portable-proof job: clean install, then npm run verify
 ci: setup

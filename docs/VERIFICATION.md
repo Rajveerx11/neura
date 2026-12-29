@@ -1,7 +1,7 @@
 # Verification
 
-Updated 2026-11-17. The owner requested removal of repository test files,
-fixtures and test-only runners. Runtime regression coverage is unavailable.
+Updated 2026-12-28. The owner requested removal of repository test files,
+fixtures and test-only runners. The full runtime regression suite remains unavailable.
 Work review and manual proof remain separate checks and cannot establish
 production readiness or authorize publication.
 
@@ -24,6 +24,35 @@ accepted. Neura reported 24 as completed and 3 as unfinished with
 `check-failed`, which is the expected result for the missing-dependency task.
 CI does not run these evals. They are private benchmark evidence, not proof of
 production readiness.
+
+### Run the external offline checks locally
+
+Use a trusted, writable checkout of `neura-evals` at `3f31763`. Prepare a clean
+Neura candidate clone and a separate clean baseline clone at a different revision
+with the locked dependencies installed in each. Run `just setup` where available.
+From this repository, pass the private repository, baseline and candidate paths
+in that order. The candidate defaults to the current checkout.
+
+```sh
+# Windows with WSL2, bubblewrap, trusted Git and the project toolchain
+just evals ../neura-evals ../neura-baseline ../neura-candidate
+
+# Any supported platform, only the path and redaction cases
+just evals ../neura-evals --paths-only ../neura-candidate
+```
+
+The Windows command covers path handling, task failures and JSON receipts.
+It compares ordinary CLI output with the baseline. Neither command runs live
+account evals. The runner checks the selected scripts against pinned SHA-256
+digests, rejects missing or skipped cases, and checks Git revisions and clean
+status before and after execution. Sparse or other checkouts with skip-worktree
+or assume-unchanged entries are rejected. It prints a scoped JSON summary without
+child output. A changed check requires review before updating its digest and
+expected count.
+
+Run only against trusted sources. The summary records a local observation.
+It does not authenticate dependencies, ignored files or transient changes, and
+cannot satisfy the full release gate for [#129](https://github.com/Rajveerx11/neura/issues/129).
 
 ## Repository checks
 

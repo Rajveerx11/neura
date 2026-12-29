@@ -26,13 +26,16 @@ function keys(value: unknown, expected: string[]): value is Record<string, unkno
 
 /** Strict metadata only. Valid stored bytes still cannot establish authenticity or approval. */
 function receiptMetadata(value: unknown): WorkspaceReceipt {
-  if (!keys(value, ['schemaVersion', 'id', 'scope', 'status', 'verified', 'testsRun', 'fingerprintScope', 'fingerprint', 'baseCommit', 'validAtCompletion', 'completedAt', 'engine', 'reason'])) throw new Error('Invalid verification receipt metadata.');
+  const fields = ['schemaVersion', 'id', 'scope', 'status', 'verified', 'testsRun', 'fingerprintScope', 'fingerprint', 'baseCommit', 'validAtCompletion', 'completedAt', 'engine', 'reason'];
+  if (value && typeof value === 'object' && Object.hasOwn(value, 'taskBinding')) fields.push('taskBinding');
+  if (!keys(value, fields)) throw new Error('Invalid verification receipt metadata.');
   const data = value as WorkspaceReceipt;
   if (data.schemaVersion !== 1 || typeof data.id !== 'string' || !uuid.test(data.id)
     || !['detector-only', 'full'].includes(data.scope) || !['detector-only', 'failed', 'unavailable'].includes(data.status)
     || data.verified !== false || data.testsRun !== false || data.fingerprintScope !== 'tracked-and-nonignored-untracked'
     || !(data.fingerprint === null || typeof data.fingerprint === 'string' && fingerprint.test(data.fingerprint))
     || !(data.baseCommit === null || typeof data.baseCommit === 'string' && COMMIT_ID.test(data.baseCommit))
+    || (Object.hasOwn(data, 'taskBinding') && (typeof data.taskBinding !== 'string' || !fingerprint.test(data.taskBinding)))
     || data.engine !== 'proof-of-work-agent@0.2.0' || typeof data.completedAt !== 'string'
     || !Number.isFinite(Date.parse(data.completedAt)) || new Date(data.completedAt).toISOString() !== data.completedAt
     || data.validAtCompletion !== (data.status !== 'unavailable')) throw new Error('Invalid verification receipt metadata.');

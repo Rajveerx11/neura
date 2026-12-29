@@ -16,7 +16,7 @@ import { DEFAULT_TURN_STEPS, runTurn, ToolFeedbackError, VISUAL_TOOL, WORK_TURN_
 import { verifyWorkspace, workspaceReceiptStatus, type WorkspaceReceipt } from './verification.ts';
 import { loadWorkspaceReceipt, saveWorkspaceReceipt } from './verification-store.ts';
 import { RegressionMemory, LEARNING_INSTRUCTIONS } from './regression-memory.ts';
-import { createSession, saveSession, resumeSession, listSessions, sessionMessageText, MAX_SESSION_MESSAGES, withoutToolImages, taskRecovery, type Session, type TaskRecovery } from './session.ts';
+import { createSession, saveSession, resumeSession, listSessions, sessionMessageText, MAX_SESSION_MESSAGES, withoutToolImages, taskRecovery, type Session, type TaskRecovery, type TaskBlocker } from './session.ts';
 import { redactSensitiveText } from '../agent/neura/redaction.ts';
 import { workSandbox, workSandboxStatus } from '../agent/neura/human-away-sandbox.ts';
 import { captureWorktree, type TreeSnapshot } from '../agent/neura/verification.ts';
@@ -73,8 +73,7 @@ export type CliBridge = {
   serve: (session: { execute: (text: string) => Promise<boolean>; cancel: () => void }) => Promise<void>;
 };
 
-type PromptReason = 'action-failed' | 'action-blocked' | TurnLimit | 'review-blocked' | 'review-unavailable' |
-  'worker-waiting' | 'subagent-incomplete' | 'verification-failed' | 'check-failed' | 'error';
+type PromptReason = TaskBlocker | 'action-blocked' | 'error';
 type PromptReceipt = {
   mode: Mode | null;
   provider: ProviderConfig['provider'] | null;
@@ -359,9 +358,14 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
   const restoreTaskBaseline = () => {
     sessionBaseline = recovery ? { generation, snapshot: recovery.baseline } : undefined;
   };
+  const showProgress = () => {
+    const progress = recovery?.progress;
+    if (progress) say(`Recorded attempts: ${progress.attempts}.` + (progress.blocker ? ` Last blocker: ${progress.blocker}.` : ''));
+  };
   const recoveryNotice = () => {
     if (reconciliationRequired) warning('Task outcome needs reconciliation. Inspect workspace and any external effects, then use /reconcile to acknowledge that inspection. No task was replayed. Use /new to keep this history and start a separate task.');
     else if (recovery?.stage === 'unfinished') say('Saved task is unfinished. Its original base is retained. Continue only with an explicit task.');
+    if (reconciliationRequired || recovery?.stage === 'unfinished') showProgress();
   };
   async function persistRecovery(next: TaskRecovery, expected: number, messages?: Session['messages']) {
     const selected = session;
@@ -375,6 +379,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
       finally { if (pendingSessionSave === write) pendingSessionSave = undefined; }
       if (generation !== expected || session?.id !== selected.id) throw new Error('Session changed; task state discarded.');
       session = saved;
+      next = saved.recovery ?? next;
       if (messages !== undefined) { memory = saved.messages; historySaveFailed = false; }
     }
     if (recovery?.taskId !== next.taskId) { lastReview = undefined; lastVerification = undefined; verificationGeneration = -1; }
@@ -746,6 +751,11 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         if (mode !== 'learn') {
           const next = recovery && recovery.stage !== 'completed' ? { ...recovery, stage: 'running' as const }
             : taskRecovery(workspaceKey, await captureWorktree(workspace, { signal: abort.signal }));
+          // A repair is part of the outer request. A new request clears the previous blocker.
+          if (owned || next.progress) {
+            const attempts = (next.progress?.attempts ?? 0) + (owned ? 1 : 0);
+            next.progress = { attempts: Math.min(Number.MAX_SAFE_INTEGER, attempts) };
+          }
           abort.signal.throwIfAborted();
           // Save intent before any model/tool effect. A failed write must prevent execution.
           try { await persistRecovery(next, expected); }
@@ -870,7 +880,8 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         const stopped = outcome.stopReason !== 'finished';
         const waitingWorker = subagents.waitingWorker(abort.signal);
         if (waitingWorker) receipt?.reasons.add('worker-waiting');
-        if (regressions?.outstanding.size || recovery?.failedChecks?.length) {
+        const regressionFailed = Boolean(regressions?.outstanding.size || recovery?.failedChecks?.length);
+        if (regressionFailed) {
           failedEffect = true;
           receipt?.reasons.add('verification-failed');
           say('A focused regression check still failed or could not finish.');
@@ -896,7 +907,9 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           try { session = await saveSession(sessions, { ...session, messages: memory }); memory = session.messages; historySaveFailed = false; }
           catch { historySaveFailed = true; warning('Turn completed, but history was not saved safely. Do not repeat a mutation merely to save its result.'); }
         }
+        let blocker: TaskBlocker | undefined;
         if (outcome.stopReason !== 'finished') {
+          blocker = outcome.stopReason;
           receipt?.reasons.add(outcome.stopReason);
           const limit = outcome.stopReason === 'step-limit' ? `${maxSteps}-step limit` : 'model output limit';
           bridge?.onTurnLimit?.(outcome.stopReason);
@@ -909,15 +922,19 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           }
           say(`Reached the ${limit}. Task unfinished. Say "continue" to go on.`);
         } else if (mode !== 'learn' && failedEffect) {
+          blocker = regressionFailed ? 'verification-failed' : 'action-failed';
           fixStopped = true;
           say(`Task unfinished after a failed ${mode === 'yolo' ? 'YOLO' : 'Work'} action. Inspect its effects before continuing.`);
         } else if (waitingWorker) {
+          blocker = 'worker-waiting';
           fixStopped = true;
           say(`Worker ${waitingWorker} needs a reply. Use /subagent wait ${waitingWorker} to read its question.`);
         } else if (review && baseline) {
-          if (!await workflow(text, baseline, false, failingCommands)) actionFailed = true;
+          blocker = await workflow(text, baseline, false, failingCommands);
+          if (blocker) actionFailed = true;
         }
         else if (review && (mutationAttempted || resumingTask)) {
+          blocker = 'review-unavailable';
           recordReview('unavailable');
           fixStopped = true; // An unavailable original base must never become a completed/rebased task.
           if (mutationAttempted && !baselineWarned) {
@@ -926,6 +943,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           }
         }
         if (owned && failingCommands.size) {
+          blocker ??= 'check-failed';
           actionFailed = true;
           receipt?.reasons.add('check-failed');
           if (!stopped && !failedEffect) say('Task unfinished: a Work command failed and did not pass on rerun.');
@@ -934,7 +952,11 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           abort.signal.throwIfAborted();
           let stage: TaskRecovery['stage'] = stopped || fixStopped || actionFailed ? 'unfinished' : 'completed';
           if (reconciliationRequired) stage = 'reconcile';
-          await persistRecovery({ ...recovery!, stage }, expected);
+          const next = { ...recovery!, stage };
+          if (next.progress && stage === 'unfinished') {
+            next.progress = { ...next.progress, blocker: blocker ?? (subagentFailed ? 'subagent-incomplete' : 'action-failed') };
+          }
+          await persistRecovery(next, expected);
           abort.signal.throwIfAborted();
         }
         if (owned && interactive) stdout.write('\n');
@@ -946,7 +968,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         if (owned && abort) subagents.cancelRunning(abort.signal);
         if (taskStarted && generation === expected) {
           reconciliationRequired = true;
-          recovery = { ...recovery!, stage: 'reconcile' };
+          recovery = { ...recovery!, stage: 'reconcile', progress: recovery?.progress && { attempts: recovery.progress.attempts } };
           try { await persistRecovery(recovery, expected); }
           catch { warning('Task recovery could not be saved. Inspect effects before retrying; saved state may still be running.'); }
           recoveryNotice();
@@ -961,16 +983,16 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
       if (state === 'unavailable') receipt.reasons.add('review-unavailable');
       if (state === 'blocked') receipt.reasons.add('review-blocked');
     }
-    async function workflow(task: string, baseline: TreeSnapshot | null, manual: boolean, failingCommands = new Set<string>()) {
+    async function workflow(task: string, baseline: TreeSnapshot | null, manual: boolean, failingCommands = new Set<string>()): Promise<TaskBlocker | undefined> {
       const expected = generation;
       fixStopped = false;
       const current = baseline ? await captureWorktree(workspace, { signal: abort?.signal }) : null;
-      if (generation !== expected || mode !== 'work' || abort?.signal.aborted) return false;
+      if (generation !== expected || mode !== 'work' || abort?.signal.aborted) return 'review-unavailable';
       if (baseline && current?.head !== baseline.head) {
         recordReview('unavailable');
         fixStopped = true;
         say('Review unavailable: HEAD changed since the original task base. The reviewer diffs current HEAD and cannot attest historical task changes. Original base retained; inspect committed changes separately.');
-        return false;
+        return 'review-unavailable';
       }
       const outcome = await runReviewLoop({ workspace, task, baseline, reviewer: { ...reviewer(), checkAccount: smartAccount?.check }, builder: provider, signal: abort?.signal, manual }, {
         capture: async (root, signal) => {
@@ -985,7 +1007,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
       recordReview(outcome.unavailable ? 'unavailable' : outcome.state);
       if (outcome.state === 'blocked') fixStopped = true;
       if (outcome.receipt && generation === expected) lastReview = { generation, receipt: outcome.receipt };
-      return outcome.state !== 'blocked';
+      if (outcome.state === 'blocked') return outcome.unavailable ? 'review-unavailable' : 'review-blocked';
     }
     /**
      * `!COMMAND`, as in Claude Code and Codex: the user's own command, run as them on the host in the workspace.
@@ -1060,6 +1082,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         stdout.write(ui.statusDetails(statusSnapshot()) + '\n');
         if (mode === 'work') say(await workSandboxStatus());
         if (recovery) say(`Task recovery: ${reconciliationRequired ? 'reconcile' : recovery.stage}. This records progress only, not verification or approval.`);
+        showProgress();
       }
       else if (command === 'verify') {
         if (mode !== 'work') throw new Error('Verification is available only in Work. Learn cannot execute proof.');
@@ -1067,7 +1090,9 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         abort = new AbortController();
         const expected = generation;
         const verificationSession = values['no-history'] ? undefined : session?.id;
-        const verificationOptions = { signal: abort.signal, current: () => generation === expected && mode === 'work' && (values['no-history'] || session?.id === verificationSession) };
+        const task = recovery && { taskId: recovery.taskId, baseHead: recovery.baseline && !reconciliationRequired ? recovery.baseHead : null };
+        const verificationOptions = { signal: abort.signal, current: () => generation === expected && mode === 'work' &&
+          recovery?.taskId === task?.taskId && (values['no-history'] || session?.id === verificationSession) };
         try {
           if (rest === 'status') {
             if (verificationSession) {
@@ -1075,13 +1100,13 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
               verificationGeneration = expected;
             }
             if (!lastVerification || verificationGeneration !== generation) { say('No verification receipt in this session. Run /verify quick or /verify full.'); return true; }
-            const status = await workspaceReceiptStatus(workspace, lastVerification, abort.signal);
+            const status = await workspaceReceiptStatus(workspace, lastVerification, abort.signal, task);
             abort.signal.throwIfAborted();
             if (!verificationOptions.current()) throw new Error('Verification mode/session changed; result discarded.');
             say(JSON.stringify(status, null, 2));
           } else {
             const proof = await verifyWorkspace(workspace, rest === 'quick' ? 'detector-only' : 'full', {
-              ...verificationOptions, approve,
+              ...verificationOptions, approve, task,
               // Compare against where this session started, so a commit made mid-task stays in the diff.
               base: sessionBaseline?.generation === expected ? sessionBaseline.snapshot?.head : undefined,
             });

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { captureWorktree, runProof, proofRunnerArguments, COMMIT_ID, PROOF_UV_VERSION, type ProofResult } from '../agent/neura/verification.ts';
 import { runProofInSandbox } from '../agent/neura/human-away-sandbox.ts';
 import { assertWorkspaceExecutionAllowed } from './work.ts';
@@ -14,6 +14,8 @@ export type WorkspaceReceipt = {
   fingerprint: string | null;
   /** Commit the detector compared the candidate against: the task-start commit when the session has one. */
   baseCommit: string | null;
+  /** Absent on legacy receipts and checks requested before a task starts. */
+  taskBinding?: string;
   validAtCompletion: boolean;
   completedAt: string;
   engine: 'proof-of-work-agent@0.2.0';
@@ -41,9 +43,15 @@ export async function runDetectorProof(workspace: string, base: string, signal?:
 }
 
 const dependencies = { capture: captureWorktree, proof: runDetectorProof };
+type VerificationTask = { taskId: string; baseHead: string | null };
+// Correlate receipts without putting a raw task identifier in CLI output.
+function taskBinding(task: VerificationTask) {
+  return createHash('sha256').update(JSON.stringify([task.taskId, task.baseHead])).digest('hex');
+}
+
 type Options = { signal?: AbortSignal; current: () => boolean; approve: (description: string) => Promise<boolean>;
   /** Task-start commit. Without it the commit HEAD resolves to now is used, as an explicit id. */
-  base?: string };
+  base?: string; task?: VerificationTask };
 
 /** Session metadata, not authenticated attestation or authority to deliver a task. */
 export async function verifyWorkspace(workspace: string, scope: WorkspaceReceipt['scope'], options: Options, deps = dependencies): Promise<WorkspaceReceipt> {
@@ -56,8 +64,10 @@ export async function verifyWorkspace(workspace: string, scope: WorkspaceReceipt
   if (!['detector-only', 'full'].includes(scope)) throw new Error('Unknown verification scope.');
   assertWorkspaceExecutionAllowed(workspace);
   if (options.base !== undefined && (typeof options.base !== 'string' || !COMMIT_ID.test(options.base))) throw new Error('Proof base must be a full commit id.');
+  if (options.task && (!options.task.baseHead || options.base !== options.task.baseHead)) throw new Error('Verification requires the original task base.');
   const receipt: WorkspaceReceipt = {
     schemaVersion: 1, id: randomUUID(), scope, status: 'unavailable', verified: false, testsRun: false,
+    ...(options.task && { taskBinding: taskBinding(options.task) }),
     fingerprintScope: 'tracked-and-nonignored-untracked',
     fingerprint: null, baseCommit: null, validAtCompletion: false, completedAt: '', engine: 'proof-of-work-agent@0.2.0', reason: 'snapshot_unavailable',
   };
@@ -91,10 +101,13 @@ export async function verifyWorkspace(workspace: string, scope: WorkspaceReceipt
   return finish();
 }
 
-export async function workspaceReceiptStatus(workspace: string, receipt: WorkspaceReceipt, signal?: AbortSignal) {
+export async function workspaceReceiptStatus(workspace: string, receipt: WorkspaceReceipt, signal?: AbortSignal, task?: VerificationTask) {
   signal?.throwIfAborted();
   assertWorkspaceExecutionAllowed(workspace);
-  const current = await captureWorktree(workspace, { signal, requireRoot: true });
+  const matchesTask = task
+    ? task.baseHead !== null && receipt.baseCommit === task.baseHead && receipt.taskBinding === taskBinding(task)
+    : receipt.taskBinding === undefined;
+  const current = matchesTask && receipt.validAtCompletion ? await captureWorktree(workspace, { signal, requireRoot: true }) : null;
   signal?.throwIfAborted();
-  return { ...receipt, verified: false as const, testsRun: false as const, current: receipt.validAtCompletion && current?.fingerprint === receipt.fingerprint };
+  return { ...receipt, verified: false as const, testsRun: false as const, current: current !== null && current.fingerprint === receipt.fingerprint };
 }
