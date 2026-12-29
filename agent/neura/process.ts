@@ -6,6 +6,8 @@ export type ProcessOptions = {
   timeoutMs: number;
   signal?: AbortSignal;
   maxBuffer: number;
+  /** When supplied, write the complete binary input and close stdin. */
+  input?: Buffer;
   env?: NodeJS.ProcessEnv;
 };
 
@@ -79,6 +81,11 @@ export function executeProcess(file: string, args: string[], options: ProcessOpt
         durationMs: performance.now() - start,
       });
     });
+    if (options.input !== undefined) {
+      // A short-lived process can close its pipe before the write finishes.
+      child.stdin?.on("error", () => {});
+      child.stdin?.end(options.input);
+    }
     if (timeout > 0 && !settled) deadline = setTimeout(() => {
       // Abort/buffer failure may already have initiated termination. Do not
       // relabel those races as deadline expiry while their callback is pending.

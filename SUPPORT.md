@@ -9,7 +9,7 @@ There is no production-support or response-time commitment.
 Read the [README](README.md) and [status](docs/STATUS.md). Find the relevant
 [guide](docs/README.md), then search [existing issues](https://github.com/Rajveerx11/neura/issues).
 For a reproducible defect, use the bug form with the source commit, package
-version, Windows/shell/Node versions, mode, provider kind, safe reproduction and
+version, OS, shell and Node versions, mode, provider kind, safe reproduction and
 short redacted error. A package version alone cannot identify a mutable source build.
 Include a Pi version only for a historical Pi installation.
 
@@ -22,14 +22,14 @@ vulnerabilities privately through [Security](SECURITY.md).
 | Symptom | Next step |
 | --- | --- |
 | Missing Learn dependency | Run `npm ci --prefix agent/neura --ignore-scripts` in the source checkout. Install both locked graphs for a fresh setup. |
-| `--check` passes but a command fails | It does not test WSL. Work requires WSL2/bubblewrap and tools inside the distro's `/usr`. There is no host fallback. |
-| Dependency installation is refused | Install manually in WSL from the project directory. The command sandbox is offline and common installers are refused immediately. |
+| `--check` passes but a command fails | Read `workCommands` in the report. Linux needs system Bubblewrap, user namespaces and system tools. Windows needs WSL2 and Bubblewrap. macOS supports file tools without a Work shell. |
+| Dependency installation is refused | Install manually in the project directory on Linux or in WSL on Windows. The command sandbox is offline and common installers are refused immediately. |
 | Commands fail in a linked worktree | Gitfiles are refused at any depth. Use an external manual terminal until Git-directory targets can be protected. |
 | Work cannot access `memory`, `sessions`, `private` or `secrets` | Those path components remain protected, even in ordinary projects. Do not weaken the boundary to bypass it. |
 | Review is unavailable | Use a Git repository with committed HEAD within snapshot bounds. Unreviewed output is not clean review evidence. |
 | Work reaches its step limit | Inspect effects, then ask it to continue. Its original baseline is retained. Context compaction is not implemented. |
 | `/verify` or `/verify full` is unavailable | Full trusted proof is blocked. Quick proof separately needs reviewed offline artifacts and interactive approval. See [verification](docs/VERIFICATION.md). |
-| Learn cannot create its store | First creation requires native Windows and an unlinked workspace. Preserve unowned `.neura-learning` content. |
+| Learn cannot create its store | Use an unlinked workspace with write access. Preserve unowned `.neura-learning` content. |
 | Obsidian capture is absent | Opt in with `NEURA_LEARN_VAULT` or Neura home's `learn-vault.json`. No legacy Pi config is read. Use a real local vault with `.obsidian/` and an absent or Neura-owned `Neura/` subtree. |
 | A vault warning appears | Learning continues. Inspect ownership, links, integrity, projection collisions and the event bound. Preserve ambiguous/user-edited files. |
 | Board answers do not reach Neura | Copy the revision-bound command into the terminal. Browser state does not sync automatically. |

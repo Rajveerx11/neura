@@ -6,6 +6,15 @@ in a project separate from the Neura checkout, its private home and Pi profiles.
 `--cwd PATH` sets the project explicitly. Launching interactively from your home
 without a project opens a scratch workspace. `/status` shows which path is in use.
 
+On Linux and macOS, start in your project or pass its path.
+
+```sh
+neura --cwd /path/to/project
+neura --cwd /path/to/project --mode learn
+```
+
+On Windows, use a native project path.
+
 ```powershell
 neura --cwd C:\path\to\project
 neura --cwd C:\path\to\project --mode learn
@@ -89,12 +98,19 @@ to run, and Esc to close. Press `Ctrl+C` three times within 2 seconds to cancel 
 turn or, at the prompt, to exit. One press only shows how many remain, so copying
 text with `Ctrl+C` is safe.
 
-To attach a screenshot, copy it (or copy an image file in Explorer) and press
-`Alt+V` at the prompt. Neura inserts `[Image #1]`, and the image goes with that task.
-`Ctrl+V` works too when the terminal forwards it instead of pasting text. Windows
-only for now; images over 3.75 MB are refused. After the turn, saved history keeps
-a placeholder instead of the image. Copy-on-select is a terminal setting: herdr's
-`copy_on_select` or Windows Terminal's `copyOnSelect`.
+Copy a screenshot and press `Alt+V` at the prompt. Neura inserts `[Image #1]`
+and sends the image with that task. `Ctrl+V` also works when the terminal
+forwards it. Saved history keeps only the placeholder after the turn.
+
+- On Windows, you can also copy an image file in Explorer.
+- Linux needs `/usr/bin/wl-paste` from `wl-clipboard` on Wayland or
+  `/usr/bin/xclip` on X11. Neura uses Wayland when both displays are set.
+- macOS uses the built-in `/usr/bin/osascript` and AppKit. If prompted, allow paste.
+
+On Linux and macOS the clipboard must offer PNG data. Copied paths and file
+URLs do not attach files. The PNG limit is 3.75 MB, 8192 pixels per side
+and 16,777,216 pixels total. Copy-on-select is a terminal setting, such as
+herdr's `copy_on_select` or Windows Terminal's `copyOnSelect`.
 
 | Command | Purpose |
 | --- | --- |

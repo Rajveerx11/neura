@@ -1,6 +1,6 @@
 # Neura documentation
 
-Start with the [Windows quick start](../README.md#quick-start-from-source).
+Start with the [Linux, macOS and Windows quick start](../README.md#quick-start-from-source).
 The current Neura build is for development and testing with synthetic data.
 See [status](STATUS.md) for what's implemented and what still blocks release.
 

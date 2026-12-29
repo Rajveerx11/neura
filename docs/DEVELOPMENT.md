@@ -7,7 +7,7 @@ Development/testing remains limited to synthetic, non-sensitive data while the
 
 ## Setup
 
-For portable development on Linux, run `nvm install` from this directory if
+For portable development on Linux and macOS, run `nvm install` from this directory if
 needed, then `just doctor`, `just setup` in a fresh checkout and `just check`.
 The recipes prefer the NVM installation pinned in `.nvmrc`. These checks do
 not certify command isolation or an unattended proof run.
@@ -16,8 +16,9 @@ To run `neura` from any directory on Linux or macOS, link the POSIX launcher ont
 your PATH. It follows the link back to this checkout and uses the `node` on PATH:
 
 ```sh
-mkdir -p ~/.local/bin   # must also be on PATH
-ln -s "$PWD/launcher/neura" ~/.local/bin/neura
+node scripts/install-posix.mjs --development
+export PATH="$HOME/.local/bin:$PATH"
+node scripts/install-posix.mjs --check
 neura --check
 ```
 
@@ -25,8 +26,7 @@ neura --check
 a scratch workspace; pass `--cwd PATH` or start it inside a project.
 
 For the Windows harness use PowerShell, Git and Node `24.15+` with npm. CI uses Node
-`24.16.0`. Recorded local tests used `24.19.0`. Learn's first store creation
-requires native Windows. Install both exact locked graphs without lifecycle scripts:
+`24.16.0`. Recorded local tests used `24.19.0`. Install both exact locked graphs without lifecycle scripts:
 
 ```powershell
 npm ci --ignore-scripts
@@ -39,8 +39,9 @@ No global Pi, provider credential or live installation is needed for default
 verification. Use a full-history clone for historical parity inventory checks.
 Keep synthetic stores separate per checkout.
 
-WSL2/bubblewrap and the selected distro's `/usr` tools are needed for actual
-Work commands. Browser regression tests are no longer included. Offline proof additionally needs
+Work commands use native `/usr/bin/bwrap` on Linux or WSL2 with Bubblewrap on
+Windows. macOS exposes file tools without a Work shell. See the
+[platform setup](../README.md#quick-start-from-source). Browser regression tests are no longer included. Offline proof additionally needs
 the reviewed uv/CPython/wheel closure. Setup never provisions these silently.
 
 ## Change loop

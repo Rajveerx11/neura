@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { executeProcess } from "./process.ts";
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -51,32 +51,32 @@ function distroArguments(): string[] {
 }
 
 function runWsl(args: string[], timeoutMs: number, signal?: AbortSignal, redact = true, input?: Buffer, startedMarker?: string): Promise<ProcessResult> {
-  return new Promise((resolve, reject) => {
-    const child = execFile(wslExecutable(), [...distroArguments(), ...args], {
-      env: hostEnvironment(),
-      windowsHide: true,
-      timeout: timeoutMs,
-      maxBuffer: MAX_OUTPUT_BYTES,
-      signal,
-    }, (error, stdout, stderr) => {
-      const frame = startedMarker && `${startedMarker}\n`;
-      const started = !frame || stderr.includes(frame);
-      if (frame) stderr = stderr.replace(frame, "");
-      const result = {
-        completed: started && (!error || (typeof error.code === "number" && !error.killed)),
-        code: typeof (error as { code?: unknown } | null)?.code === "number"
-          ? Number((error as { code: number }).code)
-          : error ? 1 : 0,
-        stdout: redact ? redactSensitiveText(stdout, MAX_OUTPUT_BYTES) : String(stdout ?? "").slice(0, MAX_OUTPUT_BYTES),
-        stderr: redact ? redactSensitiveText(stderr, MAX_OUTPUT_BYTES) : String(stderr ?? "").slice(0, MAX_OUTPUT_BYTES),
-      };
-      if (error && !("code" in error)) reject(new Error("Human Away sandbox process could not start."));
-      else resolve(result);
-    });
-    // bwrap --args reads NUL-separated arguments from stdin, avoiding Windows' command-line length limit.
-    child.stdin?.on("error", () => {}); // Early process exit is reported by execFile, not an unhandled EPIPE.
-    child.stdin?.end(input);
+  return runProcessInSandbox(wslExecutable(), [...distroArguments(), ...args], hostEnvironment(), timeoutMs, signal, redact, input, startedMarker);
+}
+
+async function runProcessInSandbox(file: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs: number,
+  signal?: AbortSignal, redact = true, input?: Buffer, startedMarker?: string): Promise<ProcessResult> {
+  // execFile can start a process even when handed an already cancelled signal.
+  signal?.throwIfAborted();
+  const result = await executeProcess(file, args, {
+    env, timeoutMs, maxBuffer: MAX_OUTPUT_BYTES, signal,
+    // bwrap --args reads NUL-separated arguments. Close stdin for probes too.
+    input: input ?? Buffer.alloc(0),
   });
+  signal?.throwIfAborted();
+  const frame = startedMarker && `${startedMarker}\n`;
+  const started = !frame || result.stderr.includes(frame);
+  const stderr = frame ? result.stderr.replace(frame, "") : result.stderr;
+  // A cooperative exit after timeout can report zero. Neither that nor a missing
+  // command-start marker can count as a successful run.
+  const completed = started && result.completed;
+  const code = result.exitCode ?? 1;
+  return {
+    completed,
+    code: completed ? code : code || 1,
+    stdout: redact ? redactSensitiveText(result.stdout, MAX_OUTPUT_BYTES) : result.stdout.slice(0, MAX_OUTPUT_BYTES),
+    stderr: redact ? redactSensitiveText(stderr, MAX_OUTPUT_BYTES) : stderr.slice(0, MAX_OUTPUT_BYTES),
+  };
 }
 
 function proofTrust(): ProofTrust | null {
@@ -126,6 +126,7 @@ export function validateProofRuntimeProbe(output: string, trust: ProofTrust): bo
 }
 
 export async function inspectProofSandboxRuntime(signal?: AbortSignal, workspace?: string): Promise<ProofSandboxStatus> {
+  signal?.throwIfAborted();
   const action = "configure the reviewed WSL uv, CPython 3.12.3, and proof wheelhouse";
   if (process.platform !== "win32") return { ready: false, detail: "proof sandbox requires Windows WSL2", action };
   const trust = proofTrust();
@@ -149,7 +150,7 @@ export async function inspectProofSandboxRuntime(signal?: AbortSignal, workspace
     if (!runtime) return { ready: false, detail: "WSL proof runtime integrity mismatch", action };
     if (workspace) {
       const scan = assertWorkspaceHasNoLinks(workspace);
-      const wslWorkspace = await toWslPath(workspace);
+      const wslWorkspace = await toWslPath(workspace, signal);
       const probe = `set -eu; uvx --version; ${PROOF_PYTHON} -I -S -c 'import sys; print(".".join(map(str, sys.version_info[:3])))'; uvx ${proofRuntimeArguments().join(" ")} proof-of-work --help >/dev/null; printf 'proof-ready\\n'`;
       const checked = await runBubblewrap(bubblewrapArguments(wslWorkspace, probe, runtime, scan), 30_000, signal);
       if (checked.code !== 0 || !validateProofRuntimeProbe(checked.stdout, trust)) {
@@ -157,7 +158,10 @@ export async function inspectProofSandboxRuntime(signal?: AbortSignal, workspace
       }
     }
     return { ready: true, detail: `uvx ${trust.uvVersion} · Python ${trust.python.version} · ${names.length} verified wheels`, action: "", runtime };
-  } catch { return { ready: false, detail: "WSL proof runtime probe failed", action }; }
+  } catch {
+    signal?.throwIfAborted();
+    return { ready: false, detail: "WSL proof runtime probe failed", action };
+  }
 }
 
 function scanWorkspace(workspace: string): WorkspaceScan {
@@ -177,6 +181,9 @@ function scanWorkspace(workspace: string): WorkspaceScan {
       if (stat.isSymbolicLink()) {
         if (hostRun || !LINKED_DEPENDENCY_PATH.test(relative)) scan.links.push(relative);
         continue;
+      }
+      if (process.platform === "linux" && !stat.isFile() && !stat.isDirectory()) {
+        throw new Error("Sandbox commands require regular files and directories. Remove sockets, devices and named pipes from the workspace.");
       }
       if (stat.isFile() && stat.nlink !== 1) throw new Error(`Human Away sandbox refused hardlinked workspace entry: ${relative}`);
       // A gitfile may point at an otherwise writable directory. Until that target is protected, refuse execution.
@@ -227,12 +234,13 @@ export function removeCreatedHostRunPaths(workspace: string, before: WorkspaceSc
 }
 
 async function runScanned(workspace: string, scan: WorkspaceScan, command: string, timeoutMs: number, signal?: AbortSignal, proof?: ProofSandboxRuntime, readOnly = false): Promise<ProcessResult> {
-  const wslWorkspace = await toWslPath(workspace);
+  const native = process.platform === "linux" && !proof;
+  const mount = native ? fs.realpathSync.native(workspace) : await toWslPath(workspace, signal);
   let cleanup: ReturnType<typeof removeCreatedHostRunPaths> = { created: [], errors: [] };
   let result: ProcessResult;
-  const trackCommand = !proof && !readOnly;
+  const trackCommand = !proof;
   try {
-    result = await runBubblewrap(bubblewrapArguments(wslWorkspace, command, proof, scan, readOnly), timeoutMs, signal, trackCommand);
+    result = await runBubblewrap(bubblewrapArguments(mount, command, proof, scan, readOnly, native), timeoutMs, signal, trackCommand, native);
   } finally { if (!readOnly) cleanup = removeCreatedHostRunPaths(workspace, scan); }
   const warnings = [
     ...(cleanup.created.length ? [`Neura removed protected paths this command created: ${cleanup.created.join(", ")}`] : []),
@@ -241,9 +249,9 @@ async function runScanned(workspace: string, scan: WorkspaceScan, command: strin
   return warnings.length ? { ...result, ...(trackCommand ? { completed: false } : {}), code: result.code || 1, stderr: `${result.stderr}\n${warnings.join("\n")}\n` } : result;
 }
 
-async function toWslPath(workspace: string): Promise<string> {
+async function toWslPath(workspace: string, signal?: AbortSignal): Promise<string> {
   // This value is a mount operand. Redaction is for display and can change which directory is mounted.
-  const result = await runWsl(["wslpath", "-a", "-u", "--", fs.realpathSync(workspace)], 10_000, undefined, false);
+  const result = await runWsl(["wslpath", "-a", "-u", "--", fs.realpathSync(workspace)], 10_000, signal, false);
   const converted = result.stdout.trim();
   if (result.code !== 0 || !converted.startsWith("/") || converted.includes("\n")) {
     throw new Error("Human Away sandbox could not map the workspace into WSL2.");
@@ -251,7 +259,7 @@ async function toWslPath(workspace: string): Promise<string> {
   return converted;
 }
 
-function runBubblewrap(args: string[], timeoutMs: number, signal?: AbortSignal, trackCommand = false): Promise<ProcessResult> {
+function runBubblewrap(args: string[], timeoutMs: number, signal?: AbortSignal, trackCommand = false, native = false): Promise<ProcessResult> {
   const boundary = args.indexOf("--");
   if (boundary < 0) throw new Error("Sandbox command boundary is missing.");
   const command = args.slice(boundary + 1);
@@ -259,7 +267,11 @@ function runBubblewrap(args: string[], timeoutMs: number, signal?: AbortSignal, 
   // An exit code alone cannot distinguish a command result from a WSL or bubblewrap startup error.
   const tail = marker ? ["sh", "-c", 'printf "%s\\n" "$1" >&2 && shift && exec "$@"', "neura-work", marker, ...command] : command;
   // --args parses options only; bwrap requires the bounded command tail on its command line.
-  return runWsl(["bwrap", "--args", "0", "--", ...tail], timeoutMs, signal, true, bubblewrapInput(args.slice(0, boundary)), marker);
+  const argv = ["--args", "0", "--", ...tail];
+  const input = bubblewrapInput(args.slice(0, boundary));
+  return native
+    ? runProcessInSandbox(LINUX_BWRAP, argv, { PATH: "/usr/bin:/bin" }, timeoutMs, signal, true, input, marker)
+    : runWsl(["bwrap", ...argv], timeoutMs, signal, true, input, marker);
 }
 
 /** Encode each bwrap option unchanged for --args 0; embedded separators must never become extra arguments. */
@@ -268,7 +280,24 @@ export function bubblewrapInput(args: string[]): Buffer {
   return Buffer.from(args.join("\0") + "\0", "utf8");
 }
 
-export function bubblewrapArguments(wslWorkspace: string, command: string, proof?: ProofSandboxRuntime, scan?: WorkspaceScan, readOnly = false): string[] {
+const LINUX_BWRAP = "/usr/bin/bwrap";
+const linuxSystemDirs = ["/usr/bin", "/usr/lib", "/usr/share", "/bin", "/lib"];
+
+function isolationArgs(native: boolean): string[] {
+  return [
+    "--unshare-all",
+    ...(native ? ["--unshare-user", "--disable-userns"] : []),
+    "--die-with-parent", "--new-session", "--cap-drop", "ALL", "--clearenv",
+    ...(native ? [
+      ...linuxSystemDirs.flatMap(dir => ["--ro-bind", dir, dir]),
+      "--ro-bind-try", "/lib64", "/lib64", "--ro-bind-try", "/usr/lib64", "/usr/lib64",
+      "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+    ] : ["/usr", "/bin", "/lib", "/lib64", "/etc"].flatMap(dir => ["--ro-bind", dir, dir])),
+    "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp", "--dir", "/tmp/home",
+  ];
+}
+
+export function bubblewrapArguments(mount: string, command: string, proof?: ProofSandboxRuntime, scan?: WorkspaceScan, readOnly = false, native = false): string[] {
   const verifiedCommand = proof
     ? `set -eu; printf '%s\\n' ${[
       `${proof.trust.uvSha256}  /tmp/neura-bin/uv`,
@@ -278,20 +307,7 @@ export function bubblewrapArguments(wslWorkspace: string, command: string, proof
     ].map((line) => `'${line}'`).join(" ")} | sha256sum -c - >/dev/null; mkdir -m 700 /tmp/uv-cache; export UV_CACHE_DIR=/tmp/uv-cache; exec sh -lc "$1"`
     : command;
   return [
-    "--unshare-all",
-    "--die-with-parent",
-    "--new-session",
-    "--cap-drop", "ALL",
-    "--clearenv",
-    "--ro-bind", "/usr", "/usr",
-    "--ro-bind", "/bin", "/bin",
-    "--ro-bind", "/lib", "/lib",
-    "--ro-bind", "/lib64", "/lib64",
-    "--ro-bind", "/etc", "/etc",
-    "--proc", "/proc",
-    "--dev", "/dev",
-    "--tmpfs", "/tmp",
-    "--dir", "/tmp/home",
+    ...isolationArgs(native),
     ...(proof ? [
       "--dir", "/tmp/neura-bin",
       "--ro-bind", proof.uv, "/tmp/neura-bin/uv",
@@ -300,28 +316,67 @@ export function bubblewrapArguments(wslWorkspace: string, command: string, proof
       "--ro-bind", proof.wheelhouse, "/tmp/proof-wheels",
     ] : []),
     "--dir", "/workspace",
-    readOnly ? "--ro-bind" : "--bind", wslWorkspace, "/workspace",
+    readOnly ? "--ro-bind" : "--bind", mount, "/workspace",
     // Host Git runs hooks and config from .git outside this sandbox, so nothing in here may change them.
-    "--ro-bind-try", `${wslWorkspace}/.git`, "/workspace/.git",
-    ...(scan?.hostRun ?? []).filter((entry) => entry !== ".git").flatMap((entry) => ["--ro-bind", `${wslWorkspace}/${entry}`, `/workspace/${entry}`]),
+    "--ro-bind-try", `${mount}/.git`, "/workspace/.git",
+    ...(scan?.hostRun ?? []).filter((entry) => entry !== ".git").flatMap((entry) => ["--ro-bind", `${mount}/${entry}`, `/workspace/${entry}`]),
     // Commands run model-written code, so secrets the read tool refuses read as empty here too.
     ...(scan?.secrets ?? []).flatMap((secret) => secret.directory ? ["--tmpfs", `/workspace/${secret.path}`] : ["--ro-bind", "/dev/null", `/workspace/${secret.path}`]),
     "--chdir", "/workspace",
     "--setenv", "HOME", "/tmp/home",
-    "--setenv", "PATH", `${proof ? "/tmp/neura-bin:" : ""}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
+    "--setenv", "PATH", native ? "/usr/bin:/bin" : `${proof ? "/tmp/neura-bin:" : ""}/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`,
     "--setenv", "LANG", "C.UTF-8",
-    "--", "sh", "-lc", verifiedCommand, ...(proof ? ["neura-proof", command] : []),
+    "--", "sh", native ? "-c" : "-lc", verifiedCommand, ...(proof ? ["neura-proof", command] : []),
   ];
 }
 
-export async function humanAwaySandboxAvailable(): Promise<boolean> {
+export async function humanAwaySandboxAvailable(signal?: AbortSignal): Promise<boolean> {
+  signal?.throwIfAborted();
   if (process.platform !== "win32" || !fs.existsSync(wslExecutable())) return false;
   try {
-    const result = await runWsl(["sh", "-lc", "command -v bwrap >/dev/null 2>&1"], 10_000);
+    const result = await runWsl(["sh", "-lc", "command -v bwrap >/dev/null 2>&1"], 10_000, signal);
     return result.code === 0;
   } catch {
+    signal?.throwIfAborted();
     return false;
   }
+}
+
+export const workSandbox = process.platform === "linux" ? "Linux bubblewrap" :
+  process.platform === "win32" ? "WSL2/bubblewrap" : null;
+
+function linuxBubblewrapInstalled(): boolean {
+  try {
+    const stat = fs.lstatSync(LINUX_BWRAP);
+    return stat.isFile() && stat.uid === 0 && !(stat.mode & 0o022) && Boolean(stat.mode & 0o111);
+  } catch { return false; }
+}
+
+/** Probe isolation without mounting a user project or running any project command. */
+export async function workSandboxStatus(): Promise<string> {
+  if (process.platform === "win32") return "WSL2/bubblewrap required. Availability checked at command launch.";
+  if (process.platform !== "linux") return "File tools only. No Work command sandbox on this platform.";
+  if (!linuxBubblewrapInstalled()) return "Work commands disabled. Install the system bubblewrap package at /usr/bin/bwrap.";
+  try {
+    const probe = await runBubblewrap([...isolationArgs(true), "--", "/usr/bin/true"], 5000, undefined, true, true);
+    if (probe.completed && probe.code === 0) return "Linux bubblewrap probe passed. Project tools run offline.";
+  } catch { /* Report missing isolation without exposing environment details. */ }
+  return "Work commands disabled. Check bubblewrap, user namespaces and distribution policy.";
+}
+
+/** Native Linux applies only to supervised Work. Proof and Human Away stay on their own paths. */
+export async function runInWorkSandbox(workspace: string, command: string, timeoutMs = 120_000,
+  signal?: AbortSignal, readOnly = false): Promise<ProcessResult> {
+  if (process.platform === "win32") return runInHumanAwaySandbox(workspace, command, timeoutMs, signal, readOnly);
+  signal?.throwIfAborted();
+  if (process.platform !== "linux") throw new Error("Work commands unavailable on this platform. No host fallback.");
+  if (!linuxBubblewrapInstalled()) throw new Error("Work requires system bubblewrap at /usr/bin/bwrap. No host fallback.");
+  if (!command.trim()) throw new Error("Work sandbox command is empty.");
+  const root = fs.realpathSync.native(workspace);
+  // No alternate path to the workspace through a system bind.
+  if (root === "/" || /^\/(?:usr|bin|lib|lib64|etc|proc|sys|dev)(?:\/|$)/.test(root)) throw new Error("Choose a project outside system directories.");
+  const scan = assertWorkspaceHasNoLinks(root);
+  return runScanned(root, scan, command, timeoutMs, signal, undefined, readOnly);
 }
 
 export async function runInHumanAwaySandbox(
@@ -331,11 +386,12 @@ export async function runInHumanAwaySandbox(
   signal?: AbortSignal,
   readOnly = false,
 ): Promise<ProcessResult> {
+  signal?.throwIfAborted();
   if (process.platform !== "win32") throw new Error("Human Away sandbox currently requires Windows with WSL2.");
   if (!command.trim()) throw new Error("Human Away sandbox command is empty.");
   if (!fs.statSync(workspace).isDirectory()) throw new Error("Human Away sandbox workspace is not a directory.");
   const scan = assertWorkspaceHasNoLinks(workspace);
-  if (!await humanAwaySandboxAvailable()) throw new Error("Human Away sandbox unavailable: install WSL2 and bubblewrap.");
+  if (!await humanAwaySandboxAvailable(signal)) throw new Error("Human Away sandbox unavailable: install WSL2 and bubblewrap.");
   return runScanned(workspace, scan, command, timeoutMs, signal, undefined, readOnly);
 }
 
@@ -345,10 +401,11 @@ export async function runProofInSandbox(
   timeoutMs = 120_000,
   signal?: AbortSignal,
 ): Promise<ProcessResult> {
+  signal?.throwIfAborted();
   if (!command.trim()) throw new Error("Proof sandbox command is empty.");
   if (!fs.statSync(workspace).isDirectory()) throw new Error("Proof sandbox workspace is not a directory.");
   const scan = assertWorkspaceHasNoLinks(workspace);
-  if (!await humanAwaySandboxAvailable()) throw new Error("Proof sandbox unavailable: install WSL2 and bubblewrap.");
+  if (!await humanAwaySandboxAvailable(signal)) throw new Error("Proof sandbox unavailable: install WSL2 and bubblewrap.");
   const status = await inspectProofSandboxRuntime(signal);
   if (!status.runtime) throw new Error(status.detail);
   return runScanned(workspace, scan, command, timeoutMs, signal, status.runtime);

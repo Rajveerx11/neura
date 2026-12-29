@@ -7,8 +7,8 @@
 
 # Neura
 
-Neura is a Windows-first terminal agent for coding and practical learning. **Work**
-reads and edits your project, runs commands in an offline sandbox, and reviews
+Neura is a terminal agent for coding and practical learning on Linux, macOS and Windows. **Work**
+reads and edits your project, runs commands where an offline sandbox is available, and reviews
 changes. **Learn** turns local documents and questions into cited lessons and
 exercises. Neura runs its own agent loop, with neither Mastra nor Pi.
 
@@ -28,9 +28,40 @@ disables lesson storage and recall.
 
 ## Quick start from source
 
-Use native Windows, PowerShell, Git and Node.js 24.15 or newer. Work commands also
-need WSL2 with bubblewrap and the project toolchain installed in the distro. Neura
-sets up none of these prerequisites for you.
+Use Git and Node.js 24.15 or newer with npm. Run `neura --check` after setup
+to see the detected platform and command sandbox status.
+
+| Platform | Launcher and Learn storage | Supervised Work commands |
+| --- | --- | --- |
+| Linux | POSIX shell | Native Bubblewrap with user namespaces |
+| macOS | POSIX shell | File editing and review only. Run checks manually. |
+| Windows | PowerShell | WSL2 with Bubblewrap and the project toolchain in the distro |
+
+### Linux and macOS
+
+```sh
+git clone https://github.com/Rajveerx11/neura.git
+cd neura
+npm ci --ignore-scripts
+npm ci --prefix agent/neura --ignore-scripts
+node scripts/install-posix.mjs --development
+export PATH="$HOME/.local/bin:$PATH"
+node scripts/install-posix.mjs --check
+neura --check
+neura --cwd /path/to/project
+```
+
+The installer links `~/.local/bin/neura` to this checkout. Add that directory
+to your shell's PATH for future sessions. To run without installing, use
+`./launcher/neura --cwd /path/to/project`.
+
+On Linux, install your distribution's `bubblewrap` package and project tools.
+The sandbox looks for `/usr/bin/bwrap` and uses system tools in `/usr/bin` and
+`/bin`. Tools installed only under your home directory, including NVM, stay
+outside the sandbox. If your system restricts user namespaces, Work can still
+read and edit files. The installer leaves system security settings unchanged.
+
+### Windows
 
 ```powershell
 git clone https://github.com/Rajveerx11/neura.git
@@ -47,11 +78,13 @@ updater is installed. If `neura` is not on `PATH`, run
 See [how to update an existing install](docs/INSTALLER_READINESS.md#update-a-source-linked-install)
 and [installer limits](docs/INSTALLER_READINESS.md).
 
-Open Neura in a project outside the Neura checkout and its private home:
+Open Neura in a project outside the Neura checkout and its private home.
 
 ```powershell
 neura --cwd C:\path\to\project
 ```
+
+### First session
 
 ChatGPT subscription is the default provider. `/login` starts sign-in and
 `/model` opens the model picker. Before using real credentials, check the
@@ -76,7 +109,7 @@ command.
 
 ## What Neura does
 
-- **Work:** Edit with original-byte checks, run permitted commands in WSL2/bubblewrap,
+- **Work:** Edit with original-byte checks, run permitted commands in Bubblewrap on Linux or WSL2,
   and review Git changes with read-only tools. Missing isolation blocks execution.
   Neura never falls back to host execution or commits, pushes or merges for you in Work.
 - **Learn:** Switch with `/mode learn`. Import PDF, PPTX and text sources, practice on
