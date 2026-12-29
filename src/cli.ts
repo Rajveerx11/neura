@@ -1353,8 +1353,17 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     advanceGeneration();
     learn.invalidate(true);
     rl?.close();
-    try { await releaseSession?.(); }
-    finally {
+    // An unresolved Promise alone cannot keep Node alive to deliver a pending
+    // POSIX SIGTERM. Keep JSON shutdown bounded even if releasing the lock stalls.
+    let cleanupTimer: NodeJS.Timeout | undefined;
+    try {
+      if (receipt && releaseSession) {
+        await Promise.race([releaseSession(), new Promise<never>((_, reject) => {
+          cleanupTimer = setTimeout(() => reject(new Error('Session cleanup timed out. Inspect the lock before retrying.')), 10_000);
+        })]);
+      } else await releaseSession?.();
+    } finally {
+      clearTimeout(cleanupTimer);
       process.off('SIGINT', onInterrupt);
       termination?.removeEventListener('abort', onInterrupt);
     }

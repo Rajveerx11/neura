@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, type ExecFileException } from 'node:child_process';
 import { win32 } from 'node:path';
 import { promisify } from 'node:util';
 import { crc32 } from 'node:zlib';
@@ -84,7 +84,14 @@ export async function readClipboardImage(): Promise<Buffer | undefined> {
   const { stdout } = await run(file, args, {
     env, windowsHide: true, timeout: 15_000, killSignal: 'SIGKILL', encoding: 'buffer',
     maxBuffer: windows ? Math.ceil(MAX_IMAGE_BYTES / 3) * 4 + 2 : MAX_IMAGE_BYTES,
-  }).catch((error: NodeJS.ErrnoException) => {
+  }).catch((error: ExecFileException) => {
+    // wl-paste also exits 1 for display failures. Only these diagnostics mean no PNG.
+    if (file === '/usr/bin/wl-paste' && error.code === 1 && !error.killed && !error.signal) {
+      const firstLine = error.stderr?.toString().split('\n', 1)[0];
+      if (firstLine === 'Nothing is copied' || firstLine === 'Clipboard content is not available as requested type "image/png"') {
+        return { stdout: Buffer.alloc(0) };
+      }
+    }
     // execFile errors can contain raw stderr or clipboard text.
     if (error.code === 'ENOENT') throw new Error(`Image paste requires ${file}.`);
     if (error.code === 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw new Error('Clipboard images must be at most 3.75 MB.');
