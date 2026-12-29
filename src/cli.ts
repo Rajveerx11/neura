@@ -1078,7 +1078,9 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         abort = new AbortController();
         const expected = generation;
         const verificationSession = values['no-history'] ? undefined : session?.id;
-        const verificationOptions = { signal: abort.signal, current: () => generation === expected && mode === 'work' && (values['no-history'] || session?.id === verificationSession) };
+        const task = recovery && { taskId: recovery.taskId, baseHead: recovery.baseline && !reconciliationRequired ? recovery.baseHead : null };
+        const verificationOptions = { signal: abort.signal, current: () => generation === expected && mode === 'work' &&
+          recovery?.taskId === task?.taskId && (values['no-history'] || session?.id === verificationSession) };
         try {
           if (rest === 'status') {
             if (verificationSession) {
@@ -1086,13 +1088,13 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
               verificationGeneration = expected;
             }
             if (!lastVerification || verificationGeneration !== generation) { say('No verification receipt in this session. Run /verify quick or /verify full.'); return true; }
-            const status = await workspaceReceiptStatus(workspace, lastVerification, abort.signal);
+            const status = await workspaceReceiptStatus(workspace, lastVerification, abort.signal, task);
             abort.signal.throwIfAborted();
             if (!verificationOptions.current()) throw new Error('Verification mode/session changed; result discarded.');
             say(JSON.stringify(status, null, 2));
           } else {
             const proof = await verifyWorkspace(workspace, rest === 'quick' ? 'detector-only' : 'full', {
-              ...verificationOptions, approve,
+              ...verificationOptions, approve, task,
               // Compare against where this session started, so a commit made mid-task stays in the diff.
               base: sessionBaseline?.generation === expected ? sessionBaseline.snapshot?.head : undefined,
             });
