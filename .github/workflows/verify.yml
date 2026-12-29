@@ -150,8 +150,16 @@ jobs:
         run: npm test
 
   portable-proof:
-    name: portable-proof
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            label: portable-proof
+          - os: macos-26
+            label: macOS source checks
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -163,8 +171,28 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci --ignore-scripts
-      - name: Verify portable repository checks (no runtime tests)
+      - run: npm ci --prefix agent/neura --ignore-scripts
+      - name: Verify portable repository checks
         run: npm run verify
+      - name: Check POSIX launcher, Work resume and Learn startup in a disposable home
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp=$(mktemp -d "$RUNNER_TEMP/neura.XXXXXXXX")
+          export HOME="$(cd "$temp" && pwd -P)"
+          export NEURA_HOME="$HOME/private" PATH="$HOME/.local/bin:$PATH" NO_COLOR=1 TERM=dumb
+          mkdir "$HOME/sample project"
+          node scripts/install-posix.mjs --development
+          node scripts/install-posix.mjs --check
+          neura --check
+          work=(--cwd "$HOME/sample project" --mode work --prompt /status)
+          neura "${work[@]}" --no-history >/dev/null
+          test ! -e "$NEURA_HOME/sessions"
+          neura "${work[@]}" >/dev/null
+          id=$(find "$NEURA_HOME/sessions" -name '*.json' -exec basename {} .json \;)
+          test -n "$id"
+          neura "${work[@]}" --resume "$id" | grep -Fx "Session: resumed $id" >/dev/null
+          neura --cwd "$HOME/sample project" --mode learn --no-history --prompt /status >/dev/null
 
   dependency-review:
     name: Dependency review

@@ -1,11 +1,41 @@
 # Installer readiness
 
-Updated 2026-11-15. The active installer creates a **source-linked development
-launcher**, not a complete distributable runtime. Work/Learn testing remains
+Updated 2026-12-28. The installers create a **source-linked development
+launcher**. Work/Learn testing remains
 limited to synthetic, non-sensitive data while release packaging and distribution approval
 are unresolved. Mastra was removed on 2026-11-14, so its licence no longer blocks distribution. See [setup](../README.md#quick-start-from-source).
 
-## Current behavior
+## Linux and macOS
+
+Use Node.js 24.15 or later on PATH. From a trusted checkout, run the following
+commands in a POSIX shell. The export changes only the current shell.
+
+```sh
+npm ci --ignore-scripts
+npm ci --prefix agent/neura --ignore-scripts
+node scripts/install-posix.mjs --development
+export PATH="$HOME/.local/bin:$PATH"
+node scripts/install-posix.mjs --check
+command -v neura
+neura --check
+```
+
+The installer runs the source prerequisite check first. It creates missing
+`~/.local` and `~/.local/bin` directories and links `~/.local/bin/neura` to
+`launcher/neura`. Repeating the command preserves the existing link. Linked
+parent directories, unrelated launchers and broken links are refused. No shell
+startup files are edited. For a permanent PATH change, use your shell's settings.
+
+`--check` is read-only. It checks the link target and the first executable
+`neura` on PATH. Check shell aliases separately with `command -v neura`.
+Unset `NEURA_SOURCE` if it selects another checkout. Moving the checkout
+invalidates the link. Inspect the old link before removing it and reinstalling.
+An installed launcher does not establish sandbox availability.
+
+On either platform, `just install-dev` and `just install-check` select the matching
+installer if you have `just`. Only the installation recipe asks for confirmation.
+
+## Windows
 
 ```powershell
 powershell -NoProfile -File .\install.ps1 -Development
@@ -41,8 +71,10 @@ powershell -NoProfile -File .\install.ps1 -Check
 neura --check
 ```
 
-This updates the checkout, not a packaged release. If `-Check` reports a mismatch,
-inspect which checkout the launcher points to. Do not overwrite an unknown launcher.
+On Linux and macOS, replace the PowerShell line with
+`node scripts/install-posix.mjs --check`. This updates the source checkout.
+If the check reports a mismatch, inspect which checkout the launcher points to.
+Do not overwrite an unknown launcher.
 
 ## Preservation and legacy retirement
 

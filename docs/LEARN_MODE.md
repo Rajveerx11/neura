@@ -148,16 +148,21 @@ ordering and refuses to grade truncated output. Open-ended work has no automatic
 
 ## Workspace store
 
-Boards, assets and explicit snapshots live beneath owned `.neura-learning/` with
-a marker and Git exclusion. First creation requires native Windows. It refuses
-an existing unowned directory. Existing validated stores can be used on POSIX,
-but that does not establish a supported Linux installation. Never delete an
-unowned directory to bypass the refusal.
+Boards, assets and explicit snapshots live beneath `.neura-learning/` in the
+workspace. On Linux and macOS, the first writer creates a private directory
+exclusively, writes the Git exclusion and then writes the ownership marker.
+Concurrent writers wait briefly for the marker. Every writer checks both files
+before saving content. Windows still publishes a staged directory by rename.
 
-Writers use bounded exclusive files and canonical path/handle checks. Unpublished
-metadata-only initialization directories can remain after interruption. These
-are application controls, not OS isolation against another process running as
-the same user. Parser deadlines and heap limits likewise do not sandbox native/WASM code.
+An interruption can leave an incomplete store on Linux or macOS, or an
+unpublished staging directory on Windows. Neura never repairs or adopts an
+incomplete directory. If a retry fails, inspect the directory and preserve it
+while you continue in a different workspace. Never delete user files to force
+initialization.
+
+Writers use bounded exclusive files and canonical path and handle checks.
+Another process running as the same user can still interfere with files.
+Parser deadlines and heap limits likewise do not sandbox native/WASM code.
 
 ## Optional Obsidian capture
 

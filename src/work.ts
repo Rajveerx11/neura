@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { inspectAction } from '../agent/neura/action-policy.ts';
 import { SECRET_PATH, PROTECTED_CONTROL } from '../agent/neura/action-paths.ts';
 import { readPlanFileSnapshot, inspectPlanFiles } from '../agent/neura/plan-files.ts';
-import { runInHumanAwaySandbox } from '../agent/neura/human-away-sandbox.ts';
+import { runInWorkSandbox, workSandbox } from '../agent/neura/human-away-sandbox.ts';
 import { redactSensitiveText } from '../agent/neura/redaction.ts';
 import { ToolFeedbackError, type ToolDefinition, type ToolResult } from './runtime.ts';
 import { terminalText, type Mode } from './terminal-ui.ts';
@@ -20,7 +20,7 @@ export type WorkApproval = (description: string) => Promise<boolean>;
 export type WorkToolOptions = {
   /** Adds grep and find outside Work. The reviewer uses this; Learn does not. */
   search?: boolean;
-  sandbox?: typeof runInHumanAwaySandbox;
+  sandbox?: typeof runInWorkSandbox;
   regressions?: RegressionMemory;
   /** Shared by a request and its repair turns. Workers retain their own failure handling. */
   failingCommands?: Set<string>;
@@ -61,7 +61,11 @@ export function assertWorkspaceExecutionAllowed(workspace: string): void {
   }
 }
 
-export const WORK_INSTRUCTIONS = `You are Neura, a practical engineering assistant. Work is supervised. Inspect before editing; preserve unrelated user changes. Read returns a SHA-256 hash: write requires that exact hash for an existing file, or null for a new file. Edits must replace one exact occurrence. If read reports editable:false, hidden/redacted bytes require an external manual edit; do not rewrite placeholders. Use grep and find to locate code before reading whole files; a turn has a step limit. write creates missing parent folders. Commands run only in network-disabled WSL2/bubblewrap, with no host fallback: known build, test and read-only commands run directly, others need interactive confirmation. In the sandbox, secret files are unreadable or empty and .git, .github, .husky and .vscode are read-only; protected paths a command creates are removed. Gitfiles (linked worktrees or separate Git directories) are unsupported for command execution. Dependency installs cannot run there, so ask the user to run the exact command in WSL from the project folder, then continue. Never claim verification without actual passing evidence; /ship is not implemented in this v1. Protected/private/control files and remote operations are unavailable. Neura cannot rewrite its own runtime or execute commands against its own checkout; request an external manual terminal for that. Explain unavailable tools honestly. Do not invent Plan, Human Away or integration support. YOLO is a separate mode only the user can enter; Work's limits apply here.`;
+const projectShell = process.platform === 'win32' ? 'WSL' : 'a separate terminal';
+const commandInstructions = workSandbox
+  ? `Commands run only in network-disabled ${workSandbox}, with no host fallback. Known build, test and read-only commands run directly. Others need interactive confirmation. In the sandbox, secret files are unreadable or empty and .git, .github, .husky and .vscode are read-only. Protected paths a command creates are removed afterward and the command reports failure. Gitfiles (linked worktrees or separate Git directories) are unsupported. Dependency installs cannot run there. Ask the user to run the exact command in ${projectShell} from the project folder, then continue.`
+  : 'Only file tools are available for project work on this platform. You cannot run shell commands or tests. Give the user the exact check to run manually and report missing evidence.';
+export const WORK_INSTRUCTIONS = `You are Neura, a practical engineering assistant. Work is supervised. Inspect before editing; preserve unrelated user changes. Read returns a SHA-256 hash: write requires that exact hash for an existing file, or null for a new file. Edits must replace one exact occurrence. If read reports editable:false, hidden/redacted bytes require an external manual edit; do not rewrite placeholders. Use grep and find to locate code before reading whole files; a turn has a step limit. write creates missing parent folders. ${commandInstructions} Never claim verification without actual passing evidence; /ship is not implemented in this v1. Protected/private/control files and remote operations are unavailable. Neura cannot rewrite its own runtime or execute commands against its own checkout; request an external manual terminal for that. Explain unavailable tools honestly. Do not invent Plan, Human Away or integration support. YOLO is a separate mode only the user can enter; Work's limits apply here.`;
 
 /** Repository guidance for Work. It is project data and cannot widen tools, approvals or policy. */
 export function projectInstructions(workspace: string): string {
@@ -230,14 +234,17 @@ export function createWorkspaceTools(workspace: string, mode: () => Mode, genera
       if (start < 0 || content.indexOf(params.old_string, start + 1) >= 0) throw new Error('Edit text must match exactly once.');
       return commit(params.path, content.slice(0, start) + params.new_string + content.slice(start + params.old_string.length), params.expectedHash, signal);
     }),
-    tool('work_exec', 'Run a command inside network-disabled WSL2/bubblewrap only. Known build, test and read-only commands run directly; others need confirmation. No host fallback. Protected, private and remote actions are unavailable.', Type.Object({ command: Type.String({ minLength: 1, maxLength: 8000 }), timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: 120000 })) }, { additionalProperties: false }), async (params, signal) => {
+  );
+  if (mode() !== 'work' || !workSandbox) return tools;
+  tools.push(
+    tool('work_exec', `Run a command inside network-disabled ${workSandbox} only. Known build, test and read-only commands run directly; others need confirmation. No host fallback. Protected, private and remote actions are unavailable.`, Type.Object({ command: Type.String({ minLength: 1, maxLength: 8000 }), timeoutMs: Type.Optional(Type.Integer({ minimum: 1000, maximum: 120000 })) }, { additionalProperties: false }), async (params, signal) => {
       assertWorkspaceExecutionAllowed(root);
       const action = inspectAction({ toolName: 'work_exec', input: params }, root);
       if (action.route === 'deny' || ['protected-data', 'protected-control', 'remote-mutation', 'broad-destruction'].includes(action.category)) throw new Error(`Command unavailable in v1: ${action.reason}`);
-      if (NEEDS_NETWORK.test(params.command)) throw new Error(`No network in the sandbox, so this cannot work here. Ask the user to run it in WSL from the project folder, then continue: ${redactSensitiveText(params.command, 500)}`);
+      if (NEEDS_NETWORK.test(params.command)) throw new Error(`No network in the sandbox, so this cannot work here. Ask the user to run it in ${projectShell} from the project folder, then continue: ${redactSensitiveText(params.command, 500)}`);
       // Without .git the read-only bind has nothing to protect, and a command could plant one, so a person still decides.
       const needsApproval = action.route !== 'allow' || !fs.existsSync(path.join(root, '.git'));
-      if (needsApproval && !await approve(`Run in network-disabled WSL sandbox?\n${redactSensitiveText(params.command, 8000)}\nTimeout: ${params.timeoutMs ?? 120000} ms\nApproval applies once to this exact action.`)) throw new Error('Command denied; no execution.');
+      if (needsApproval && !await approve(`Run in network-disabled ${workSandbox}?\n${redactSensitiveText(params.command, 8000)}\nTimeout: ${params.timeoutMs ?? 120000} ms\nApproval applies once to this exact action.`)) throw new Error('Command denied; no execution.');
       check(signal, true);
       const watched = lessons ? await lessons.related(() => true, true) : [];
       const fileHash = (source: string) => {
@@ -248,7 +255,7 @@ export function createWorkspaceTools(workspace: string, mode: () => Mode, genera
       check(signal, true);
       const fresh = inspectAction({ toolName: 'work_exec', input: params }, root);
       if (fresh.actionFingerprint !== action.actionFingerprint || fresh.workspaceFingerprint !== action.workspaceFingerprint || JSON.stringify(fresh.approvalBinding) !== JSON.stringify(action.approvalBinding)) throw new Error('Action/workspace changed after approval; confirm again.');
-      const outcome = await (options.sandbox ?? runInHumanAwaySandbox)(root, params.command, params.timeoutMs ?? 120000, signal);
+      const outcome = await (options.sandbox ?? runInWorkSandbox)(root, params.command, params.timeoutMs ?? 120000, signal);
       check(signal, true);
       const regressionChecks = [];
       const changed = new Set([...paths].filter(p => fileHash(p) !== hashes.get(p)));
@@ -272,7 +279,7 @@ export function createWorkspaceTools(workspace: string, mode: () => Mode, genera
         if (outcome.code === 0) options.failingCommands.delete(params.command);
         else options.failingCommands.add(params.command);
       }
-      return { ...outcome, ...(regressionChecks.length ? { regressionChecks } : {}), isolation: 'WSL2/bubblewrap; no network', verification: 'Command outcome only, not a full proof receipt.' };
+      return { ...outcome, ...(regressionChecks.length ? { regressionChecks } : {}), isolation: `${workSandbox} (no network)`, verification: 'Command outcome only, not a full proof receipt.' };
     }),
   );
   if (lessons) tools.push(tool('regression_check', 'Run a focused Node regression suite against one affected source file in the read-only Work sandbox. Records actual failed assertions and matching fixes. Results apply only to this check.', Type.Object({

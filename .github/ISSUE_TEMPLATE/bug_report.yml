@@ -32,7 +32,7 @@ body:
     id: environment
     attributes:
       label: Environment
-      description: Include Windows and Node versions. Name the shell and provider kind. For command failures, include WSL distro/toolchain details. No credentials or personal paths.
+      description: Include OS and Node versions, shell and provider kind. For command failures, include the Work sandbox status from neura --check, toolchain and WSL distro if applicable. No credentials or personal paths.
     validations:
       required: true
   - type: textarea

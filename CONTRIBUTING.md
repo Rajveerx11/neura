@@ -6,7 +6,7 @@ dependencies and documentation. Runtime regression tests are unavailable.
 Earlier test evidence below belongs to its recorded revision. See [verification](docs/VERIFICATION.md).
 
 Focused bug reports, documentation fixes and tested changes are welcome. Neura
-is experimental, Windows-first and maintained on a best-effort basis. The active
+is experimental and maintained on a best-effort basis. The active
 application runs Neura's own agent loop with Work, Learn and YOLO. Older Pi extensions are migration evidence.
 
 Follow the [code of conduct](CODE_OF_CONDUCT.md). Report vulnerabilities through
@@ -23,12 +23,12 @@ implementation scope. Historical plans do not grant authority or establish parit
 
 ## Setup
 
-Use native Windows, Git, PowerShell and Node `24.15+` with npm. Install both
-locked graphs without lifecycle scripts:
+Use Git and Node `24.15+` with npm on Linux, macOS or Windows. Install both
+locked graphs with lifecycle scripts disabled.
 
 ```powershell
 git clone https://github.com/Rajveerx11/neura.git
-Set-Location .\neura
+cd neura
 npm ci --ignore-scripts
 npm ci --prefix agent/neura --ignore-scripts
 npm run verify

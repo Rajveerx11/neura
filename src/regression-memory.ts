@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import { inspectAction } from '../agent/neura/action-policy.ts';
-import { runInHumanAwaySandbox } from '../agent/neura/human-away-sandbox.ts';
+import { runInWorkSandbox } from '../agent/neura/human-away-sandbox.ts';
 import { readPlanFileSnapshot } from '../agent/neura/plan-files.ts';
 import { redactSensitiveText } from '../agent/neura/redaction.ts';
 import { captureWorktree } from '../agent/neura/verification.ts';
@@ -86,7 +86,7 @@ export class RegressionMemory {
     if (!before || !/^[a-f0-9]{64}$/.test(before.files[source] ?? '') || !before.files[suite]) throw new Error('A stable, bounded Git workspace is required.');
     const suiteHash = readPlanFileSnapshot(this.workspace, suite).sha256;
     authorize(); fence();
-    const run = await runInHumanAwaySandbox(this.workspace, runner + ' ' + suite, 30_000, signal, true);
+    const run = await runInWorkSandbox(this.workspace, runner + ' ' + suite, 30_000, signal, true);
     fence();
     if (!run.completed || run.code !== 0) throw new Error('Regression runner unavailable or interrupted. No evidence recorded.');
     const after = await snapshot();

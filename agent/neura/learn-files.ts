@@ -1,5 +1,5 @@
 import * as fs from "node:fs/promises";
-import { constants } from "node:fs";
+import { constants, type BigIntStats } from "node:fs";
 import * as path from "node:path";
 import { assertUnlinkedDirectoryAncestors } from "./directory-path.ts";
 
@@ -16,23 +16,30 @@ export async function realLearnDirectory(directory: string): Promise<string> {
 
 // Validate the opened file before writing any content, then write through that
 // handle. A post-write path check alone cannot prevent disclosure through a swap.
-export async function writeLearnExclusive(directory: string, filename: string, content: string, limit = Number.POSITIVE_INFINITY): Promise<void> {
+export async function writeLearnExclusive(directory: string, filename: string, content: string, limit = Number.POSITIVE_INFINITY, parent?: BigIntStats): Promise<void> {
   if (typeof filename !== "string" || !filename || filename === "." || filename === ".." || /[\\/:]/.test(filename) || path.basename(filename) !== filename) throw new Error("Learning destination must be one plain filename.");
   if (typeof content !== "string" || Buffer.byteLength(content) > limit) throw new Error("Learning artifact exceeds its size limit.");
   const canonicalDirectory = await realLearnDirectory(directory);
+  async function checkParent(expected: BigIntStats) {
+    const current = await fs.lstat(canonicalDirectory, { bigint: true });
+    if (!current.isDirectory() || current.dev !== expected.dev || current.ino !== expected.ino) throw new Error("Learning directory changed during write.");
+  }
   const destination = path.join(canonicalDirectory, filename);
+  if (parent) await checkParent(parent);
   const handle = await fs.open(destination, "wx", 0o600);
   try {
     await realLearnDirectory(canonicalDirectory);
     const canonical = await fs.realpath(destination);
     const stat = await fs.lstat(destination);
     const opened = await handle.stat();
+    if (parent) await checkParent(parent);
     if (path.dirname(canonical) !== canonicalDirectory || stat.isSymbolicLink() || !stat.isFile() || stat.nlink !== 1 || opened.nlink !== 1 || stat.dev !== opened.dev || stat.ino !== opened.ino) {
       throw new Error("Learning destination changed while opening; content was not written.");
     }
     await handle.writeFile(content, "utf-8");
     await handle.sync();
     await realLearnDirectory(canonicalDirectory);
+    if (parent) await checkParent(parent);
     const after = await fs.lstat(destination);
     const openedAfter = await handle.stat();
     if (after.isSymbolicLink() || !after.isFile() || after.nlink !== 1 || openedAfter.nlink !== 1 || after.dev !== openedAfter.dev || after.ino !== openedAfter.ino) {

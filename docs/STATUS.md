@@ -1,5 +1,22 @@
 # Neura status
 
+## Cross-platform source checkout (2026-12-28)
+
+The [quick start](../README.md#quick-start-from-source) covers Linux, macOS
+and Windows. The POSIX development launcher, Learn store and explicit PNG
+paste have Linux and macOS paths. Windows retains its PowerShell launcher,
+staged Learn store and WSL2 execution. Work on Linux uses native Bubblewrap.
+Mac users can inspect, edit and review files. Work command execution and
+automatic regression checks are unavailable there. Offline detector proof
+remains exclusive to Windows with the pinned WSL2 environment.
+
+Linux checks covered the launcher, session resume, concurrent Learn storage,
+offline execution, secret masking, read-only regression mounts, network
+isolation, cancellation and timeouts. Clipboard cases used synthetic data.
+The CI workflow includes Linux and macOS launcher checks alongside the Windows
+harness. Native macOS and Windows results for this change are pending.
+These are development changes. Full verification and release gates remain open.
+
 ## Smart routing (2026-12-19, source only)
 
 [Smart routing](USAGE.md#smart-routing) layers over Work and YOLO. It is not a

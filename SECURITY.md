@@ -41,12 +41,22 @@ checks and original-byte hashes. Redacted contents cannot be rewritten as if the
 were the original file. Root project instructions are bounded untrusted user
 context. They cannot widen policy and are not saved in conversation history.
 
-`work_exec` runs only in network-disabled WSL2/bubblewrap. Policy-allowed commands
+`work_exec` runs in network-disabled Bubblewrap on Linux or through WSL2
+on Windows. macOS Work omits command and regression tools. Policy-allowed commands
 can run without a prompt when `.git` exists, including headless. These commands
 can execute model-written project code, so isolation holds the boundary. Other
 permitted commands require exact typed approval. Headless approval fails closed.
 Common dependency installations are refused with a manual command. Missing
 isolation never falls back to host execution.
+
+Native Linux uses the system `/usr/bin/bwrap` with isolated namespaces,
+a fresh temporary home, a cleared environment and read-only system tool paths.
+The native command path refuses sockets, devices and named pipes found during
+workspace scanning. The workspace is writable for ordinary commands. The focused
+regression runner mounts it read-only. Cancellation, timeout, output overflow or a
+missing command-start marker cannot establish Work command success. Inspect
+interrupted writes before retrying. Process cancellation cannot guarantee
+termination of every WSL descendant.
 
 The sandbox masks secret-named files and protects `.git`, `.github`, `.husky` and
 `.vscode` at any depth. Newly created protected paths are removed after execution. Incomplete inspection/cleanup reports failure and requires manual inspection
@@ -72,7 +82,8 @@ PDF/PPTX parsers have deadlines and heap bounds but trust native/WASM code. They
 authorizer/limits and no host file/network access. HTML boards escape content
 and use fixed CSP. Worked answers remain visible in their source.
 
-First Learn-store creation requires native Windows. Same-user hostile path
+Linux and macOS use an exclusive private directory and publish the ownership
+marker last. Windows stages the complete directory before publishing it. Same-user hostile path
 replacement remains an application-level limit. Optional Obsidian capture uses
 only a configured, marked `Neura/` subtree with minimized append-only events. Raw answers/full transcripts are omitted. Plaintext files and SHA-256 envelopes
 are not encrypted or authenticated against the signed-in user. Obsidian/plugins

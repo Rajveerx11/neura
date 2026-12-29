@@ -70,7 +70,7 @@ External MCP, native ACP resume/fork and full T3 parity remain unsupported. See
 The active import graph reuses Neura-owned modules under `agent/neura/`; the folder
 name does not imply a Pi runtime dependency. Shared mechanics include canonical
 containment, redaction, scoped process environments, Git snapshots and the
-WSL2/bubblewrap bridge. Learn reuses the material worker, schemas, path validator,
+native Linux and Windows WSL2 Bubblewrap adapters. Learn reuses the material worker, schemas, path validator,
 renderer, exercise evaluator, owned store and opt-in vault writer.
 
 `scripts/check-pi-free.mjs` checks reachable imports and locked package closure,
@@ -83,7 +83,8 @@ code or third-party licenses. See the [dependency review](MASTRA_V1_DEPENDENCIES
    are bounded, untrusted context; they are not persisted in conversation history.
 2. Admit tools through current mode/generation and deterministic policy. Existing
    bytes bind mutations. Secret-shaped content is redacted before delivery.
-3. Execute commands only in network-disabled WSL2/bubblewrap. Policy-allowed
+3. Run commands in network-disabled Bubblewrap on Linux or WSL2. On macOS,
+   Work omits command and regression tools. Policy-allowed
    commands can run without a prompt; other permitted commands need exact
    interactive approval. Missing isolation has no host fallback. Gitfiles and
    runtime-overlapping workspaces are refused for command execution.

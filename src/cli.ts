@@ -18,6 +18,7 @@ import { loadWorkspaceReceipt, saveWorkspaceReceipt } from './verification-store
 import { RegressionMemory, LEARNING_INSTRUCTIONS } from './regression-memory.ts';
 import { createSession, saveSession, resumeSession, listSessions, sessionMessageText, MAX_SESSION_MESSAGES, withoutToolImages, taskRecovery, type Session, type TaskRecovery, type TaskBlocker } from './session.ts';
 import { redactSensitiveText } from '../agent/neura/redaction.ts';
+import { workSandbox, workSandboxStatus } from '../agent/neura/human-away-sandbox.ts';
 import { captureWorktree, type TreeSnapshot } from '../agent/neura/verification.ts';
 import { assessRisk, reviewCandidate, reviewReceiptCurrent, reviewerIndependence, reviewerIndependenceLabel, type ReviewReceipt } from './review.ts';
 import { runReviewLoop, REVIEW_FIX_PREFIX, WORKFLOW_INSTRUCTIONS } from './workflow.ts';
@@ -188,7 +189,15 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     for (const name of Object.keys(learnRuntime.dependencies)) {
       if (!fs.existsSync(new URL(`../agent/neura/node_modules/${name}/package.json`, import.meta.url))) throw new Error(`Learn dependency missing: ${name}. Run npm ci --prefix agent/neura --ignore-scripts.`);
     }
-    say(JSON.stringify({ framework: 'Neura agent loop', version: runtime.version, providers: { '@ai-sdk/openai': runtime.dependencies['@ai-sdk/openai'], '@ai-sdk/anthropic': runtime.dependencies['@ai-sdk/anthropic'] }, modes: ['work', 'learn', 'yolo'], node: process.version, platform: process.platform, learnFirstCreation: process.platform === 'win32' ? 'supported' : 'requires native Windows', history: 'Neura-owned; no Pi imports', status: 'development; release packaging and real-auth gates remain' }, null, 2));
+    say(JSON.stringify({
+      framework: 'Neura agent loop', version: runtime.version,
+      providers: { '@ai-sdk/openai': runtime.dependencies['@ai-sdk/openai'], '@ai-sdk/anthropic': runtime.dependencies['@ai-sdk/anthropic'] },
+      modes: ['work', 'learn', 'yolo'], node: process.version, platform: process.platform,
+      learnFirstCreation: ['win32', 'linux', 'darwin'].includes(process.platform) ? 'supported' : 'unavailable',
+      workCommands: await workSandboxStatus(),
+      proof: process.platform === 'win32' ? 'offline WSL detector only' : 'unavailable (requires Windows and WSL2)',
+      history: 'Neura-owned; no Pi imports', status: 'development; release packaging and real-auth gates remain',
+    }, null, 2));
     return;
   }
   let workspace = fs.realpathSync.native(path.resolve(values.cwd ?? process.cwd()));
@@ -297,7 +306,9 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     pasting = true;
     const notice = (text: string) => { pasteNotice = { text, at: Date.now() }; composer.insert(''); };
     void readClipboardImage().then(png => {
-      if (!png) return notice('No image on the clipboard. Copy a screenshot or an image file, then press Alt+V.');
+      if (!png) return notice(process.platform === 'win32'
+        ? 'No image on the clipboard. Copy a screenshot or an image file, then press Alt+V.'
+        : 'No PNG image on the clipboard. Copy a screenshot, then press Alt+V.');
       if (png.length > MAX_IMAGE_BYTES) return notice(`Clipboard image is ${(png.length / 1e6).toFixed(1)} MB; the limit is ${MAX_IMAGE_BYTES / 1e6} MB.`);
       const label = `[Image #${pastedImages.size + 1}]`;
       pastedImages.set(label, `data:image/png;base64,${png.toString('base64')}`);
@@ -697,7 +708,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
           : { role: 'user', content: text };
         learn.input(learnerInput);
         const model = createConfiguredModel({ ...provider, reasoningSummary: showReasoning, checkAccount: account?.check });
-        const regressions = mode === 'work' && session && !values['no-history']
+        const regressions = workSandbox && mode === 'work' && session && !values['no-history']
           ? new RegressionMemory(workspace, path.join(sessions, 'regressions'), session.id, () => {
             abort?.signal.throwIfAborted();
             if (generation !== expected || mode !== 'work') throw new Error('Stale Work session.');
@@ -1069,6 +1080,7 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
         if (rest.trim()) throw new Error('Use /status without arguments.');
         const ui = interactive ? terminal() : createTerminalUI({ columns: stdout.columns });
         stdout.write(ui.statusDetails(statusSnapshot()) + '\n');
+        if (mode === 'work') say(await workSandboxStatus());
         if (recovery) say(`Task recovery: ${reconciliationRequired ? 'reconcile' : recovery.stage}. This records progress only, not verification or approval.`);
         showProgress();
       }
@@ -1366,8 +1378,17 @@ async function runCli({ values, positionals }: ReturnType<typeof parseCliArgs>, 
     advanceGeneration();
     learn.invalidate(true);
     rl?.close();
-    try { await releaseSession?.(); }
-    finally {
+    // An unresolved Promise alone cannot keep Node alive to deliver a pending
+    // POSIX SIGTERM. Keep JSON shutdown bounded even if releasing the lock stalls.
+    let cleanupTimer: NodeJS.Timeout | undefined;
+    try {
+      if (receipt && releaseSession) {
+        await Promise.race([releaseSession(), new Promise<never>((_, reject) => {
+          cleanupTimer = setTimeout(() => reject(new Error('Session cleanup timed out. Inspect the lock before retrying.')), 10_000);
+        })]);
+      } else await releaseSession?.();
+    } finally {
+      clearTimeout(cleanupTimer);
       process.off('SIGINT', onInterrupt);
       termination?.removeEventListener('abort', onInterrupt);
     }

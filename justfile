@@ -116,16 +116,16 @@ release-check tag="":
 version:
     @cat VERSION
 
-# ── Install (Windows dev launcher) ─────────────────────
+# ── Install (source-linked development launcher) ──────
 
 # Compare the installed dev launcher with this checkout (read-only)
 install-check:
-    {{ps}} install.ps1 -Check
+    {{if os_family() == "windows" { ps + " install.ps1 -Check" } else { "node scripts/install-posix.mjs --check" }}}
 
 # Install the development launcher into ~/.local/bin (writes outside the repo)
 [confirm("Install the Neura development launcher outside the repo? [y/N]")]
 install-dev:
-    {{ps}} install.ps1 -Development
+    {{if os_family() == "windows" { ps + " install.ps1 -Development" } else { "node scripts/install-posix.mjs --development" }}}
 
 # ── Housekeeping ───────────────────────────────────────
 

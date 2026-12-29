@@ -1,18 +1,21 @@
 #!/bin/sh
 # POSIX counterpart of neura.cmd. Neura owns its runtime. Never resolve or launch Pi or read its profile.
-# Link it onto PATH (for example ~/.local/bin/neura); symlinks are followed back to this checkout.
+# scripts/install-posix.mjs links this file onto PATH. Follow links back to the checkout.
 if [ -n "${NEURA_SOURCE:-}" ]; then
   NEURA_ROOT=$NEURA_SOURCE
 else
-  self=$0
+  case $0 in
+    /*) self=$0 ;;
+    *) self=$(pwd -P)/$0 ;;
+  esac
   while [ -L "$self" ]; do
-    target=$(readlink "$self")
+    target=$(readlink "$self") || exit 1
     case $target in
       /*) self=$target ;;
-      *) self=$(dirname "$self")/$target ;;
+      *) self=${self%/*}/$target ;;
     esac
   done
-  NEURA_ROOT=$(CDPATH= cd -P "$(dirname "$self")/.." && pwd -P) || exit 1
+  NEURA_ROOT=$(CDPATH= cd -P "${self%/*}/.." && pwd -P) || exit 1
 fi
 if ! command -v node >/dev/null 2>&1; then
   echo "neura: Node.js 24.15 or later is required on PATH." >&2
