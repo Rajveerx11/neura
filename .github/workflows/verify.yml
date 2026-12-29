@@ -156,7 +156,7 @@ jobs:
         include:
           - os: ubuntu-24.04
             label: portable-proof
-          - os: macos-15
+          - os: macos-26
             label: macOS source checks
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.os }}
